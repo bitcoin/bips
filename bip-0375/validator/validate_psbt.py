@@ -145,7 +145,8 @@ def validate_ecdh_coverage(psbt: PSBT) -> Tuple[bool, str]:
 
     Checks:
     - Verify ECDH share coverage for each scan key associated with SP outputs
-    - Every ECDH share must have a corresponding DLEQ proof
+    - Every ECDH share must have a corresponding DLEQ proof, whether or not
+      PSBT_OUT_SCRIPT is set
     - If PSBT_OUT_SCRIPT is set, all eligible inputs must have ECDH coverage
     - DLEQ proofs must verify correctly
     """
@@ -191,6 +192,12 @@ def validate_ecdh_coverage(psbt: PSBT) -> Tuple[bool, str]:
             if not valid:
                 return False, f"Global DLEQ proof invalid: {msg}"
 
+        # A per-input share needs a proof even before its output script is set.
+        for i, input_map in enumerate(psbt.i):
+            ecdh_share = input_map.get_by_key(PSBT_IN_SP_ECDH_SHARE, scan_key)
+            if ecdh_share and not input_map.get_by_key(PSBT_IN_SP_DLEQ, scan_key):
+                return False, f"Input {i} ECDH share missing DLEQ proof"
+
         # Verify per-input coverage for eligible inputs
         if scan_key_has_computed_output and not has_global_ecdh:
             for i, input_map in enumerate(psbt.i):
@@ -203,10 +210,8 @@ def validate_ecdh_coverage(psbt: PSBT) -> Tuple[bool, str]:
                         f"Output script set but eligible input {i} missing ECDH share",
                     )
                 else:
-                    # Verify per-input DLEQ proofs
+                    # Verify the per-input DLEQ proof.
                     dleq_proof = input_map.get_by_key(PSBT_IN_SP_DLEQ, scan_key)
-                    if not dleq_proof:
-                        return False, f"Input {i} ECDH share missing DLEQ proof"
 
                     # Get input public key A
                     A = pubkey_from_eligible_input(input_map)
