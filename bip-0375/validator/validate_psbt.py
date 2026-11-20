@@ -49,6 +49,7 @@ def validate_psbt_structure(psbt: PSBT) -> None:
     - PSBT_OUT_SP_V0_LABEL requires PSBT_OUT_SP_V0_INFO
     - SP_V0_LABEL must be 4 bytes (32-bit little-endian uint)
     - SP_V0_INFO must be 66 bytes (33-byte scan key + 33-byte spend key)
+    - ECDH share and DLEQ proof keydata must be 33-byte scan keys
     - ECDH shares must be 33 bytes
     - DLEQ proofs must be 64 bytes
     """
@@ -86,9 +87,13 @@ def validate_psbt_structure(psbt: PSBT) -> None:
                     f"Output {i} SP_V0_INFO has wrong length ({len(sp_info)} bytes, expected 66)"
                 )
 
-    # Validate ECDH share lengths (global and per-input)
+    # Validate ECDH share keydata and value lengths (global and per-input)
     global_ecdh_shares = psbt.g.get_all_by_type(PSBT_GLOBAL_SP_ECDH_SHARE)
-    for _, ecdh_share in global_ecdh_shares:
+    for scan_key, ecdh_share in global_ecdh_shares:
+        if len(scan_key) != 33:
+            raise ValidationError(
+                f"Global ECDH share scan key has wrong length ({len(scan_key)} bytes, expected 33)"
+            )
         if len(ecdh_share) != 33:
             raise ValidationError(
                 f"Global ECDH share has wrong length ({len(ecdh_share)} bytes, expected 33)"
@@ -96,15 +101,23 @@ def validate_psbt_structure(psbt: PSBT) -> None:
 
     for i, input_map in enumerate(psbt.i):
         input_ecdh_shares = input_map.get_all_by_type(PSBT_IN_SP_ECDH_SHARE)
-        for _, ecdh_share in input_ecdh_shares:
+        for scan_key, ecdh_share in input_ecdh_shares:
+            if len(scan_key) != 33:
+                raise ValidationError(
+                    f"Input {i} ECDH share scan key has wrong length ({len(scan_key)} bytes, expected 33)"
+                )
             if len(ecdh_share) != 33:
                 raise ValidationError(
                     f"Input {i} ECDH share has wrong length ({len(ecdh_share)} bytes, expected 33)"
                 )
 
-    # Validate DLEQ proof lengths (global and per-input)
+    # Validate DLEQ proof keydata and value lengths (global and per-input)
     global_dleq_proofs = psbt.g.get_all_by_type(PSBT_GLOBAL_SP_DLEQ)
-    for _, dleq_proof in global_dleq_proofs:
+    for scan_key, dleq_proof in global_dleq_proofs:
+        if len(scan_key) != 33:
+            raise ValidationError(
+                f"Global DLEQ proof scan key has wrong length ({len(scan_key)} bytes, expected 33)"
+            )
         if len(dleq_proof) != 64:
             raise ValidationError(
                 f"Global DLEQ proof has wrong length ({len(dleq_proof)} bytes, expected 64)"
@@ -112,7 +125,11 @@ def validate_psbt_structure(psbt: PSBT) -> None:
 
     for i, input_map in enumerate(psbt.i):
         input_dleq_proofs = input_map.get_all_by_type(PSBT_IN_SP_DLEQ)
-        for _, dleq_proof in input_dleq_proofs:
+        for scan_key, dleq_proof in input_dleq_proofs:
+            if len(scan_key) != 33:
+                raise ValidationError(
+                    f"Input {i} DLEQ proof scan key has wrong length ({len(scan_key)} bytes, expected 33)"
+                )
             if len(dleq_proof) != 64:
                 raise ValidationError(
                     f"Input {i} DLEQ proof has wrong length ({len(dleq_proof)} bytes, expected 64)"
@@ -210,23 +227,7 @@ def validate_dleq_proof(
     dleq_proof: bytes,
     error_context: str,
 ) -> None:
-    """
-    Verify a DLEQ proof for silent payments
-
-    Checks:
-    - ECDH share and DLEQ proof lengths
-    - Verify DLEQ proof correctness
-    """
-    if len(ecdh_share) != 33:
-        raise ValidationError(
-            f"{error_context} ECDH share has wrong length ({len(ecdh_share)} bytes, expected 33)"
-        )
-
-    if len(dleq_proof) != 64:
-        raise ValidationError(
-            f"{error_context} DLEQ proof has wrong length ({len(dleq_proof)} bytes, expected 64)"
-        )
-
+    """Verify a DLEQ proof for silent payments"""
     B_scan = GE.from_bytes(scan_key)
     C_ecdh = GE.from_bytes(ecdh_share)
 
