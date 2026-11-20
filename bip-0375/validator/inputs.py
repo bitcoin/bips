@@ -146,7 +146,8 @@ def _parse_non_witness_utxo(
 ) -> bytes:
     """Extract scriptPubKey from non_witness_utxo"""
     tx = from_binary(CTransaction, non_witness_utxo)
-    assert output_index < len(tx.vout), "Invalid output index"
+    if output_index >= len(tx.vout):
+        raise ValidationError(f"Input {index} has an invalid output index")
     return tx.vout[output_index].scriptPubKey
 
 
@@ -158,9 +159,8 @@ def _parse_non_witness_utxo(
 def is_input_eligible(input_map: BIP375PSBTMap, index: int) -> bool:
     """Check if input is eligible for silent payments"""
     script_pubkey = script_pubkey_from_psbt_input(input_map, index)
-    assert script_pubkey is not None, (
-        "scriptPubKey could not be extracted from PSBT input"
-    )
+    if script_pubkey is None:
+        raise ValidationError(f"Input {index} scriptPubKey could not be extracted")
 
     if not _has_eligible_script_type(script_pubkey):
         return False
@@ -179,7 +179,7 @@ def is_input_eligible(input_map: BIP375PSBTMap, index: int) -> bool:
             if not is_p2wpkh(redeem_script):
                 return False
         else:
-            assert False
+            raise ValidationError(f"Input {index} is P2SH and missing redeem script")
     return True
 
 
