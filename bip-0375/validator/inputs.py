@@ -35,23 +35,29 @@ def collect_input_ecdh_and_pubkey(
     """
     Collect combined ECDH share and summed pubkey for a scan key.
 
-    Checks global ECDH share first, falls back to per-input shares.
-    Returns (ecdh_share_bytes, summed_pubkey_bytes) or (None, None).
+    Uses the global ECDH share if set, otherwise the per-input shares.
+    Returns (ecdh_share_bytes, summed_pubkey_bytes) or (None, None). Raises
+    ValidationError when the eligible input pubkeys cannot be summed.
     """
     # Check for global ECDH share
     summed_pubkey = None
     ecdh_share = psbt.g.get_by_key(PSBT_GLOBAL_SP_ECDH_SHARE, scan_key)
     if ecdh_share:
-        summed_pubkey = None
         for i, input_map in enumerate(psbt.i):
             pubkey = pubkey_from_eligible_input(input_map, i)
             if pubkey is not None:
                 summed_pubkey = (
                     pubkey if summed_pubkey is None else summed_pubkey + pubkey
                 )
-
-        if summed_pubkey:
-            return ecdh_share, summed_pubkey.to_bytes_compressed()
+        if summed_pubkey is None:
+            raise ValidationError(
+                "Global ECDH share set but no eligible input public key found"
+            )
+        if summed_pubkey.infinity:
+            raise ValidationError(
+                "Global eligible input public keys sum to the point at infinity"
+            )
+        return ecdh_share, summed_pubkey.to_bytes_compressed()
 
     # Check for per-input ECDH shares
     combined_ecdh = None
@@ -70,7 +76,11 @@ def collect_input_ecdh_and_pubkey(
                     pubkey if summed_pubkey is None else summed_pubkey + pubkey
                 )
 
-    if combined_ecdh and summed_pubkey:
+    if combined_ecdh is not None and summed_pubkey is not None:
+        if summed_pubkey.infinity:
+            raise ValidationError(
+                "Eligible input public keys sum to the point at infinity"
+            )
         return combined_ecdh.to_bytes_compressed(), summed_pubkey.to_bytes_compressed()
     return None, None
 
