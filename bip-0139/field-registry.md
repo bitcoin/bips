@@ -60,7 +60,9 @@ Fields of the [account object][accountobj].
 |                    |          |                 | Structure for the permitted values.            |
 |--------------------|----------|-----------------|------------------------------------------------|
 | descriptor         |          | string/array    | Account descriptor. Its structure is defined   |
-|                    |          |                 | by `type`. See Account Object Structure.       |
+|                    |          |                 | by `type`: a string, an array of strings for   |
+|                    |          |                 | `multi_bip380`, or `[keys, policy]` for        |
+|                    |          |                 | `bip388`. See Account Object Structure.        |
 |--------------------|----------|-----------------|------------------------------------------------|
 | name               | optional | string          | Account name/alias.                            |
 |--------------------|----------|-----------------|------------------------------------------------|
@@ -216,10 +218,11 @@ The device object may contain any of these fields.
 |                     |          |           | device.                                            |
 |---------------------|----------|-----------|----------------------------------------------------|
 | descriptor_checksum | optional | string    | Checksum of the descriptor that registered applies |
-|                     |          |           | to. Devices are listed at wallet level, a          |
-|                     |          |           | registration covers a single descriptor. An        |
-|                     |          |           | importer MUST treat registered as absent when this |
-|                     |          |           | does not match the descriptor being imported.      |
+|                     |          |           | to. See Descriptor Checksum. Devices are listed at |
+|                     |          |           | wallet level, a registration covers a single       |
+|                     |          |           | descriptor. An importer MUST treat registered as   |
+|                     |          |           | absent when this does not match the descriptor     |
+|                     |          |           | being imported.                                    |
 |---------------------|----------|-----------|----------------------------------------------------|
 | descriptor_stored   | optional | bool      | Whether the device kept the descriptor, so later   |
 |                     |          |           | requests may name it by its alias alone.           |
@@ -229,6 +232,15 @@ The device object may contain any of these fields.
 | last_health_check   | optional | timestamp | Timestamp of the last health check processed on    |
 |                     |          |           | this device.                                       |
 ```
+
+### Descriptor Checksum
+
+The `descriptor_checksum` field depends on the `type` of the account it applies to.
+
+- `bip380`: The BIP-0380 checksum of the descriptor.
+- `bip388`: The BIP-0380 checksum of the canonical form of the descriptor the wallet
+  policy expands to. The canonical form is defined in
+  [Canonical Form for Output Script Descriptors](https://github.com/bitcoin/bips/pull/2422).
 
 ### Device Transports
 
@@ -272,7 +284,9 @@ Fields of the [key object][keyobj].
 | key_type              | optional | enum   | Ownership of the key. See Key Types.                         |
 |-----------------------|----------|--------|--------------------------------------------------------------|
 | proof_of_registration | optional | array  | Pairs of [descriptor, proof] for this key. Both are strings; |
-|                       |          |        | the proof is lowercase hexadecimal.                          |
+|                       |          |        | the proof is lowercase hexadecimal. For a `bip388` account,  |
+|                       |          |        | descriptor is the BIP-0380 multipath descriptor the wallet   |
+|                       |          |        | policy expands to, not `[keys, policy]`.                     |
 ```
 
 ### Key Roles
