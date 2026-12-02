@@ -196,25 +196,25 @@ legible and challengeable, not algorithmic.
 
 ## Rationale
 
-**Why a 90% threshold floor.** Model post-activation hashrate as enforcing
-(share *E*) and non-enforcing (1−*E*). The difference in cumulative work is the
-same random walk Nakamoto used in §11 of the whitepaper; for *E* > ½ the
-probability the non-enforcing chain ever leads by *k* blocks is
-((1−*E*)/*E*)^*k*. These are first-passage probabilities over an unbounded
-race, so they are conservative upper bounds for any finite activation window;
-the finite-horizon double-spend analyses of Rosenfeld and Grunspan–Pérez-Marco
-(see References), computed for the adversarial race, are a directional caution
-the other way and do not narrow the gap that matters here. At the conventional
-six-block finality depth (many services credit sooner, which only raises the
-exposure): *E* =
-0.55 → ≈ 0.30; *E* = 0.90 → ≈ 1.9×10⁻⁶; *E* = 0.95 → ≈ 2.1×10⁻⁸. Between 55%
-and 95% the exposure does not taper — it collapses by five to seven orders of
-magnitude. 90% is the lowest deployment threshold at which a modern soft fork has
-activated without a split (Taproot), defended against a published model; 55%
-(BIP 110, and P2SH in 2012) is not. BIP 91's 80% is not a counterexample: it
-was a transient compulsory-signaling overlay coordinating BIP 141's 95%
-deployment, not a rule-deployment threshold. The qualitative conclusion is
-consistent with *BCAP* §3.5.2.
+**Why a 90% threshold floor.** Let *E* be the share of hashrate enforcing the
+new rules after activation, and assume the worst case: every non-enforcing
+block breaks them. Legacy nodes accept enforcing blocks too, so legacy miners
+build on the longest tip, and each rule-breaking block opens a short race:
+legacy nodes follow the legacy branch while it is at least as long, then drop
+it once the enforcing branch pulls ahead. Enforcing nodes never reorganize; the
+nodes that did not upgrade do. For *E* > ½ there is no permanent split, only
+repeated reorganizations of non-upgraded nodes. The chance that one race costs
+them six or more blocks is about 0.34 at *E* = 0.55, 9.0×10⁻⁴ at 0.90, and
+3.4×10⁻⁵ at 0.95. Races repeat, so over 2,016 blocks the chance of at least one
+such reorganization is practically certain at 0.55 (about thirty of them),
+about 0.13 at 0.90, and about 0.003 at 0.95 (exact Markov-chain calculation;
+lower if fewer non-enforcing blocks break the rules). 90% is the lowest
+deployment threshold at which a modern soft fork has activated without a split
+(Taproot), defended against a published model; 55% (BIP 110, and P2SH in 2012)
+is not. BIP 91's 80% is not a counterexample: it was a transient
+compulsory-signaling overlay coordinating BIP 141's 95% deployment, not a
+rule-deployment threshold. The qualitative conclusion is consistent with
+*BCAP* §3.5.2.
 
 **Why risk-tiered review periods.** The cost of getting a change wrong scales
 with its blast radius. Additive soft forks (Cat 2) can be absorbed faster than
@@ -259,7 +259,7 @@ fillable `scorecard.pdf`), and served at
 ## Reference Scorings
 
 Applying the Specification §7 checklist to the public record as of June 2026
-(per-criterion working and evidentiary basis: source paper §5.4, 5th ed. 2026): **Taproot**
+(per-criterion working and evidentiary basis: source paper §5.4, 7th ed. 2026): **Taproot**
 17/17 applicable (Green); **BIP 110** 3/20 (Red); **SegWit2x** ≈5/17
 applicable (Red). A scoring grades the process by which a change was advanced,
 as of the scoring date — not the outcome of its activation. A change can
@@ -269,17 +269,12 @@ above.
 ## References
 
 - A. Fulks, *Consensus Change Standards: A Legal and Technical Framework for
-  Bitcoin Protocol Governance* (5th ed. 2026) — the full treatment; history,
+  Bitcoin Protocol Governance* (7th ed. 2026) — the full treatment; history,
   legal analysis, and objections beyond this BIP's scope remain in the paper.
   DOI 10.5281/zenodo.20651832.
 - Ren Crypto Fish, Steve Lee & Lyn Alden, *Analyzing Bitcoin Consensus: Risks
   in Protocol Upgrades* (Nov. 2024) [BCAP] — descriptive game theory this
   standard complements. <https://github.com/bitcoin-cap/bcap>
-- Meni Rosenfeld, *Analysis of Hashrate-Based Double Spending* (2014),
-  <https://arxiv.org/abs/1402.2009>; Cyril Grunspan & Ricardo Pérez-Marco,
-  "Double Spend Races," *Int'l J. Theoretical & Applied Finance* 21, no. 8
-  (2018), <https://arxiv.org/abs/1702.02867> — the double-spend race analyses
-  noted in the Rationale.
 - BIP 3 (BIP process; replaces BIP 2), and the activations and mechanisms
   referenced above: BIP 16 (P2SH), BIP 110, BIP 141 (SegWit),
   BIP 340/341/342 (Taproot), BIP 9, BIP 8, BIP 148, BIP 91.
