@@ -6,7 +6,7 @@ PSBT input utility functions
 import struct
 from typing import List, Optional, Tuple
 
-from deps.bitcoin_test.messages import CTransaction, CTxOut, from_binary
+from deps.bitcoin_test.messages import CTransaction, CTxOut, from_binary, hash160
 from deps.bitcoin_test.psbt import (
     PSBT,
     PSBT_IN_BIP32_DERIVATION,
@@ -175,6 +175,12 @@ def is_input_eligible(input_map: BIP375PSBTMap, index: int) -> bool:
     if not _has_eligible_script_type(script_pubkey):
         return False
 
+    if is_p2pkh(script_pubkey):
+        # BIP-352 skips a P2PKH input whose public key is uncompressed
+        for pubkey, _ in input_map.get_all_by_type(PSBT_IN_BIP32_DERIVATION):
+            if len(pubkey) == 65 and script_pubkey == _p2pkh_script(hash160(pubkey)):
+                return False
+
     NUMS_H = bytes.fromhex(
         "50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0"
     )
@@ -186,6 +192,10 @@ def is_input_eligible(input_map: BIP375PSBTMap, index: int) -> bool:
     if is_p2sh(script_pubkey):
         if PSBT_IN_REDEEM_SCRIPT in input_map:
             redeem_script = input_map[PSBT_IN_REDEEM_SCRIPT]
+            if script_pubkey != _p2sh_script(hash160(redeem_script)):
+                raise ValidationError(
+                    f"Input {index} P2SH redeem script does not match scriptPubKey"
+                )
             if not is_p2wpkh(redeem_script):
                 return False
         else:
@@ -235,6 +245,16 @@ def is_p2pkh(spk: bytes) -> bool:
         & (spk[-2] == 0x88)
         & (spk[-1] == 0xAC)
     )
+
+
+def _p2pkh_script(pubkey_hash: bytes) -> bytes:
+    """OP_DUP OP_HASH160 <pubkey hash> OP_EQUALVERIFY OP_CHECKSIG"""
+    return bytes([0x76, 0xA9, 0x14]) + pubkey_hash + bytes([0x88, 0xAC])
+
+
+def _p2sh_script(script_hash: bytes) -> bytes:
+    """OP_HASH160 <script hash> OP_EQUAL"""
+    return bytes([0xA9, 0x14]) + script_hash + bytes([0x87])
 
 
 # ============================================================================
