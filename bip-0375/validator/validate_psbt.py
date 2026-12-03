@@ -51,13 +51,10 @@ def validate_psbt_structure(psbt: PSBT) -> None:
     - SP_V0_INFO must be 66 bytes (33-byte scan key + 33-byte spend key)
     - ECDH shares must be 33 bytes
     - DLEQ proofs must be 64 bytes
-    - TX_MODIFIABLE is zero when PSBT_OUT_SCRIPT set for SP output
     """
     # Check output requirements
     for i, output_map in enumerate(psbt.o):
-        has_script = (
-            PSBT_OUT_SCRIPT in output_map and len(output_map[PSBT_OUT_SCRIPT]) > 0
-        )
+        has_script = PSBT_OUT_SCRIPT in output_map
         has_sp_info = PSBT_OUT_SP_V0_INFO in output_map
         has_sp_label = PSBT_OUT_SP_V0_LABEL in output_map
 
@@ -120,15 +117,6 @@ def validate_psbt_structure(psbt: PSBT) -> None:
                 raise ValidationError(
                     f"Input {i} DLEQ proof has wrong length ({len(dleq_proof)} bytes, expected 64)"
                 )
-
-    # Check TX_MODIFIABLE flag when PSBT_OUT_SCRIPT is set
-    for output_map in psbt.o:
-        if PSBT_OUT_SP_V0_INFO in output_map and PSBT_OUT_SCRIPT in output_map:
-            if len(output_map.get(PSBT_OUT_SCRIPT, b"")) > 0:
-                if psbt.g.get(PSBT_GLOBAL_TX_MODIFIABLE) != b"\x00":
-                    raise ValidationError(
-                        "PSBT_OUT_SCRIPT set for silent payments output but PSBT_GLOBAL_TX_MODIFIABLE not zeroed"
-                    )
 
 
 def validate_ecdh_coverage(psbt: PSBT) -> None:
@@ -263,6 +251,9 @@ def validate_input_eligibility(psbt: PSBT) -> None:
     Checks:
     - No segwit v>1 inputs when SP outputs present
     - Verify sighash type when SP outputs are present
+    - No input is signed until every SP output has PSBT_OUT_SCRIPT
+    - TX_MODIFIABLE Inputs/Outputs Modifiable flags are cleared once PSBT_OUT_SCRIPT
+      is set for an SP output
     """
     # Check if SP outputs exist
     has_sp_outputs = any(PSBT_OUT_SP_V0_INFO in om for om in psbt.o)
@@ -308,6 +299,28 @@ def validate_input_eligibility(psbt: PSBT) -> None:
             if not valid:
                 raise ValidationError(
                     f"Input {i} has a non-SIGHASH_ALL signature (0x{sig[-1:].hex()}) with silent payments"
+                )
+
+    # A Signer must not add a signature until every SP output has PSBT_OUT_SCRIPT
+    missing_sp_script = any(
+        PSBT_OUT_SP_V0_INFO in om and PSBT_OUT_SCRIPT not in om for om in psbt.o
+    )
+    for i, input_map in enumerate(psbt.i):
+        if missing_sp_script and input_signatures(input_map):
+            raise ValidationError(
+                f"Input {i} is signed before every silent payment output has PSBT_OUT_SCRIPT"
+            )
+
+    tx_modifiable = psbt.g.get(PSBT_GLOBAL_TX_MODIFIABLE)
+    flags = tx_modifiable[0] if tx_modifiable else 0
+
+    # Inputs/Outputs Modifiable flags must be False once PSBT_OUT_SCRIPT is set for an SP output
+    if flags & 0x03:
+        for i, output_map in enumerate(psbt.o):
+            if PSBT_OUT_SP_V0_INFO in output_map and PSBT_OUT_SCRIPT in output_map:
+                raise ValidationError(
+                    f"Output {i} has PSBT_OUT_SCRIPT set for silent payments output but "
+                    "PSBT_GLOBAL_TX_MODIFIABLE Inputs/Outputs Modifiable flags not cleared"
                 )
 
 
