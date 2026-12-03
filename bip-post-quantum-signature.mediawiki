@@ -1,0 +1,356 @@
+<pre>
+  BIP: &lt;to be assigned&gt;
+  Layer: Consensus (soft fork)
+  Title: Post-Quantum Signature Opcode for P2MR (v1: ML-DSA-44)
+  Author: EverestAn &lt;everest9812@gmail.com&gt;
+  Status: Draft
+  Type: Standards Track
+  Created: 2026-12-04
+  License: BSD-3-Clause
+  Requires: BIP-340, BIP-341, BIP-342, BIP-360
+  See also: BIP-361
+</pre>
+
+== Abstract ==
+
+This BIP specifies a new tapscript opcode that verifies a **post-quantum
+signature**, intended for use inside the script trees of **P2MR outputs**
+(Pay-to-Merkle-Root, BIP-360). It supplies the concrete post-quantum signature
+capability that BIP-360 defers to "a separate proposal" and that BIP-361
+references in its header as the "TBD Post Quantum Signature BIP".
+
+The first instantiation uses **ML-DSA-44** (FIPS 204, Module-Lattice-Based
+Digital Signature Algorithm). A spend reveals the ML-DSA public key and
+signature in the witness and commits to `H(pk)` in the leaf script, so that:
+
+* at rest, the public key is hidden behind the P2MR script-tree root
+  (long-exposure quantum resistance), and
+* at spend time, the signature is a post-quantum signature over the BIP-342
+  sighash (short-exposure / mempool quantum resistance).
+
+Together with BIP-360, this yields an output whose spend authorization does not
+depend on elliptic-curve cryptography.
+
+== Motivation ==
+
+BIP-360 (P2MR) removes the Taproot key-path spend so that an output commits only
+to the root of a script tree. This protects against **long-exposure** quantum
+attacks (a key that sits on-chain at rest). BIP-360 explicitly does **not**
+protect against **short-exposure** attacks (a public key exposed while a
+transaction waits in the mempool) and repeatedly states that a future proposal
+for post-quantum signatures is required for full quantum resistance.
+
+BIP-361 ("Post Quantum Migration and Legacy Signature Sunset") defines a
+migration schedule but lists its prerequisite as the "TBD Post Quantum
+Signature BIP". No such BIP exists yet.
+
+This BIP fills that gap with the smallest, most auditable, standards-final
+option: an ML-DSA-44 verification opcode for tapscript leaves in P2MR outputs.
+No new output type is introduced; P2MR already provides the container.
+
+== Specification ==
+
+=== Overview ===
+
+P2MR outputs (BIP-360) commit to a Merkle root of tapscript leaves. This BIP
+defines a new tapscript opcode, working name `OP_CHECKSIGPQ`, that verifies an
+ML-DSA-44 signature against the BIP-342 sighash for the executing leaf.
+
+A canonical v1 leaf script has the form:
+
+<pre>
+  PUSH32 &lt;pk_hash&gt; OP_CHECKSIGPQ
+</pre>
+
+where `pk_hash` is a 32-byte commitment to an ML-DSA-44 public key and the
+signature and public key are supplied through the witness (Section
+"Witness layout and stack semantics"). The leaf script is therefore only 34
+bytes, and the 1312-byte public key never appears in the script.
+
+=== New opcode ===
+
+`OP_CHECKSIGPQ` is defined by reassigning a currently-undefined **OP_SUCCESS**
+opcode value in tapscript (BIP-342), i.e. an opcode that, before activation, is
+OP_SUCCESS and makes the script succeed. The exact numeric value is to be
+chosen in coordination with the BIP Editors; it MUST be an OP_SUCCESS value so
+that activation is a soft fork. This BIP's text uses `OP_CHECKSIGPQ` as a
+placeholder name.
+
+Its execution semantics:
+
+1. Pop `pk_hash` (top of stack), then `pk`, then `sig`.
+2. Require `len(pk) == 1312` and `len(sig) == 2420`; otherwise fail.
+3. Require `pk_hash == SHA256("P2MR-PQ/v1/pkhash" || pk)`; otherwise fail.
+4. Compute the BIP-342 signature hash `h` for the current input and leaf.
+5. Require `ML-DSA-44.Verify(pk, h, sig, ctx)` to return true, with
+   `ctx = "P2MR-PQ/v1"`; otherwise fail.
+6. Push `true`.
+
+If any length, hash, or verification check fails, script execution fails (the
+input is invalid). The opcode is defined only for the ML-DSA-44 parameter set;
+additional schemes are added by future opcodes (see "Scheme registry").
+
+=== Public key commitment ===
+
+`pk_hash` is:
+
+<pre>
+  pk_hash = SHA256( "P2MR-PQ/v1/pkhash" || pk )
+</pre>
+
+Using a domain-separated hash (not a bare hash of `pk`) prevents cross-protocol
+reuse of ML-DSA keys and commits the leaf to exactly one public key. Because
+the leaf is inside the P2MR Merkle tree, the public key is committed at output
+creation but is not revealed until the leaf is spent.
+
+=== Witness layout and stack semantics ===
+
+For a P2MR script-path spend whose leaf is the canonical template above, the
+witness (per BIP-360 / BIP-341 / BIP-342 ordering) is:
+
+<pre>
+  witness = [ sig, pk, leaf_script, control_block ]
+</pre>
+
+Validation proceeds as in BIP-360: verify the control block against the
+script-tree root, then execute `leaf_script` with initial stack `[sig, pk]`.
+Execution pushes `pk_hash`, then `OP_CHECKSIGPQ` pops `pk_hash`, `pk`, `sig` and
+performs the checks above.
+
+Tapscript witness elements are bounded by transaction weight rather than the
+legacy 520-byte script-push limit; a 1312-byte public key and 2420-byte
+signature are valid witness elements. Implementations MUST confirm the exact
+stack-element limits against BIP-141 and BIP-342 before activation.
+
+=== Sighash ===
+
+The message signed is the **BIP-342 sighash** for the current input, computed
+exactly as for tapscript, including the `tapleaf_hash` (which commits to the
+leaf version `0xC0` and the leaf script). Domain separation between different
+uses of ML-DSA keys is provided both by the tapleaf hash and by the ML-DSA
+`ctx = "P2MR-PQ/v1"` parameter.
+
+No change to the sighash algorithm is proposed.
+
+=== Scheme registry (forward compatibility) ===
+
+Each post-quantum scheme is introduced as its own opcode (or opcode family) by
+a future soft fork, so that parameter sets and verification rules are explicit
+in consensus code. The v1 opcode fixes ML-DSA-44. Candidate future opcodes and
+their cost profile:
+
+{| class="wikitable"
+! Scheme !! pk (B) !! sig (B) !! verify (order) !! Standard
+|-
+| '''ML-DSA-44 (v1, this BIP)''' || 1312 || 2420 || ~21 us || FIPS 204, final
+|-
+| ML-DSA-65 (higher security) || 1952 || 3309 || ~33 us || FIPS 204, final
+|-
+| Falcon-512 || 897 || ~666 || ~14 us || FIPS 206 pending
+|-
+| SLH-DSA-SHA2-128s || 32 || 7856 || ~0.6-1 ms || FIPS 205, final
+|-
+| SQIsign-I || 65 || 148 || ~3 ms || on-ramp, not standardized
+|}
+
+Unassigned opcodes remain OP_SUCCESS and are therefore anyone-can-spend; this
+is the standard tapscript upgrade hazard and is discussed in "Backward
+compatibility".
+
+=== Weight and standardness ===
+
+A canonical spend carries approximately `1312 + 2420 + 34` witness bytes plus
+the control block, i.e. roughly 3.8 kB of witness (about 0.95 kvB-equivalent
+before the control-block path). This is large but bounded. Relay policy SHOULD:
+
+* treat the input under normal weight accounting (witness bytes cost 1 WU each),
+* enforce the exact `pk` / `sig` lengths at parse time,
+* bound the number of `OP_CHECKSIGPQ` executions per transaction to keep
+  worst-case verification predictable.
+
+== Rationale ==
+
+=== Why build on BIP-360 instead of a new output type ===
+
+BIP-360 already defines the correct container: a script-tree output with no
+quantum-vulnerable key path, whose leaves are tapscripts. A new output type
+would duplicate that work and add migration burden. Defining a verification
+opcode is the minimal delta and matches BIP-360's stated plan ("PQ signature
+algorithm support is added via opcodes or leaf version").
+
+=== Why ML-DSA-44 for v1 ===
+
+ML-DSA-44 is finalized in FIPS 204, is implemented in multiple audited and
+formally verified libraries, and involves no floating point, which materially
+eases constant-time implementation and review. Its combined public-key +
+signature size (3732 B) is the smallest among the currently finalized
+standardized schemes (FIPS 204/205), and verification (~21 us) is negligible
+for block validation.
+
+Falcon-512 is smaller (~1563 B combined) and faster to verify, but its
+standard (FIPS 206) is not final and its floating-point NTRU decoding creates
+well-known constant-time and side-channel implementation risk. It is a strong
+candidate for a later opcode once FIPS 206 and audited constant-time
+implementations are available.
+
+SLH-DSA is the most conservative (hash-only assumptions) but its smallest
+signature is 7856 B and verification is ~30x slower. It is a reasonable
+"ultra-conservative" future opcode.
+
+SQIsign has the smallest keys and signatures but is not standardized, has slow
+verification, and its implementations are immature.
+
+=== Why a hash commitment and not a public key in the script ===
+
+Committing only `H(pk)` keeps the leaf 34 bytes, avoids large script pushes,
+and hides the public key at rest behind the Merkle root. The public key is
+revealed only at spend, at which point it is protected by the post-quantum
+signature itself.
+
+=== Why not a hybrid (ECDSA/Schnorr + PQ) signature ===
+
+Hybrid schemes (e.g. the QES2 proposal) keep a classical signature that remains
+quantum-vulnerable and are intended as transitional insurance, not as the
+target state. A pure PQ leaf is smaller and simpler once a PQ scheme is
+available, and the migration path is handled by BIP-361. Hybrids can be
+expressed later as separate opcodes if desired.
+
+=== Alternative output designs ===
+
+Other designs (e.g. P2TRv2, P2TRH, P2Q) trade the residual curve point on the
+output for different spend sizes. This BIP does not take a position on those;
+it composes with BIP-360, which is the P2MR direction. If the community
+prefers a different container, the opcode definition here is still reusable.
+
+== Backward compatibility ==
+
+This is a soft fork: `OP_CHECKSIGPQ` reuses an OP_SUCCESS opcode, so before
+activation any script containing it succeeds, and after activation it enforces
+verification. Consequently:
+
+* Outputs intended to use `OP_CHECKSIGPQ` MUST NOT be created before the
+  deployment activates; before activation they are anyone-can-spend.
+* Nodes that do not implement this BIP treat the opcode as OP_SUCCESS and
+  accept spends, exactly as they do for any unknown tapscript opcode.
+* P2MR outputs and existing scripts are unaffected.
+
+This mirrors the standard tapscript/OP_SUCCESS upgrade pattern (BIP-342).
+
+== Security considerations ==
+
+=== Long- vs short-exposure attacks ===
+
+BIP-360 addresses long-exposure attacks (keys at rest) by hiding keys behind
+script-tree roots. This BIP addresses short-exposure attacks by making the
+spend authorization a post-quantum signature, so that a public key revealed in
+the mempool cannot be used to forge a spend even by a Cryptographically
+Relevant Quantum Computer (CRQC).
+
+=== ML-DSA specifics ===
+
+Security relies on the MLWE/MSIS assumptions underlying ML-DSA-44 (NIST
+security category 2). Implementations MUST:
+
+* use a constant-time, side-channel-hardened ML-DSA implementation,
+* reject non-canonical encodings and wrong-length `pk` / `sig`,
+* verify with the exact `ctx` domain string,
+* not reuse an ML-DSA key across protocols (mitigated by `pk_hash` domain
+  separation, but key hygiene is still required).
+
+ML-DSA-44 is category 2. Users wanting a larger margin may prefer a future
+ML-DSA-65 opcode (category 3). This BIP's rationale for starting at 44 is
+smaller on-chain footprint with a finalized, well-audited parameter set; the
+choice is a policy decision the community may revisit.
+
+=== Verification cost and denial of service ===
+
+Each `OP_CHECKSIGPQ` performs one ML-DSA verification. With ~21 us per
+verification, a worst-case block of ~1000 PQ inputs costs on the order of tens
+of milliseconds of validation, which is acceptable but non-trivial. Relay
+policy SHOULD bound the number of PQ verifications per transaction, and
+implementations SHOULD cache nothing across inputs to avoid state-dependent
+behavior.
+
+=== Storage / "data carrier" concern ===
+
+Because the opcode requires a valid ML-DSA signature, arbitrary bytes cannot be
+placed in `pk` or `sig` of a *valid* spend. However, it is known (Westerbaan,
+2025) that requiring verification does not fully prevent using public keys and
+signatures as expensive data storage. This is a cost, not a soundness, concern;
+it is priced by weight.
+
+=== Key management ===
+
+ML-DSA-44 decapsulation/signing keys are larger than ECC keys and must be
+backed up with the same care as spending keys (compromise = fund loss). Signing
+may be randomized (hedged) per FIPS 204; implementations MUST source fresh
+randomness. Key rotation is a wallet concern, not a consensus one.
+
+=== This is not a complete migration ===
+
+This BIP does not move existing coins, does not sunset legacy signatures, and
+does not by itself make "Bitcoin" quantum-safe. It provides the signature
+primitive and output path. Migration/sunset policy is BIP-361's domain.
+
+== Reference implementation ==
+
+A consensus reference implementation in Bitcoin Core is future work and is
+required before this BIP can progress beyond Draft. Candidate ML-DSA
+implementations to evaluate for constant-time behaviour and audit status
+include:
+
+* the ML-DSA code used by `libbitcoinpqc` (referenced by BIP-360's changelog),
+* `mldsa-native` (formally verified, per public benchmarks),
+* PQClean / other FIPS 204 implementations.
+
+The reference implementation MUST include:
+
+* opcode dispatch and exact length checks,
+* `pk_hash` computation and comparison,
+* BIP-342 sighash integration,
+* regression tests for all failure modes, and
+* a fuzz target for the parser.
+
+== Test vectors ==
+
+Test vectors MUST be produced by the reference implementation and cross-checked
+against the FIPS 204 ML-DSA-44 Known-Answer Tests. Each vector MUST include:
+
+<pre>
+{
+  "pk": "hex (1312 bytes)",
+  "pk_hash": "hex (32 bytes)",
+  "sighash": "hex (32 bytes)",
+  "sig": "hex (2420 bytes)",
+  "ctx": "P2MR-PQ/v1",
+  "expected": "valid | invalid",
+  "negative_cases": [
+     "wrong pk length -> fail",
+     "wrong sig length -> fail",
+     "pk_hash mismatch -> fail",
+     "flipped sig bit -> fail",
+     "wrong sighash -> fail",
+     "missing ctx -> fail"
+  ]
+}
+</pre>
+
+Fabricated vectors are not acceptable.
+
+== Deployment ==
+
+Activation requires a soft fork. Because this BIP introduces an opcode rather
+than an output type, deployment MAY use version bits (BIP-8 / BIP-9 style) or
+be bundled with a future witness-version upgrade. A recommended sequence:
+
+# Mailing-list discussion and revision (this Draft).
+# Reference implementation and test vectors merged in a client.
+# Independent cryptographic and consensus review.
+# Version-bits deployment with an appropriate threshold.
+
+The exact deployment parameters are left to the community and are not fixed by
+this BIP.
+
+== Copyright ==
+
+This document is licensed under the 3-clause BSD license.
