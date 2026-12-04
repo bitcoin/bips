@@ -1,11 +1,12 @@
 """
-Simple example of construction for Pay-to-Merkle-Root (P2MR) outputs and control blocks.
+Simple example of construction for Pay-to-Merkle-Root (P2MR) outputs and control blocks,
+with a check of the spend-path test vectors.
 
 Usage: python -m p2mr
 """
 
 from enum import Enum
-from typing import Any, Dict, List, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import binascii
 import hashlib
@@ -279,6 +280,277 @@ def encode(hrp, witver, witprog):
 
 
 #
+# Spend Validation
+#
+# Enough of the BIP 360 Script Validation rules, the BIP 341 signature message
+# and BIP 340 verification to check p2mr_spending.json. Tapscript execution
+# only covers "<32-byte key> OP_CHECKSIG", the one kind of leaf the vectors
+# execute.
+#
+
+# BIP 340 verification, from the BIP 340 reference code (bip-0340/reference.py)
+SECP256K1_P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
+SECP256K1_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+SECP256K1_G = (
+    0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,
+    0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8,
+)
+
+Point = Optional[Tuple[int, int]]
+
+
+def point_add(p1: Point, p2: Point) -> Point:
+    if p1 is None:
+        return p2
+    if p2 is None:
+        return p1
+    if p1[0] == p2[0] and p1[1] != p2[1]:
+        return None
+    if p1 == p2:
+        lam = (
+            3 * p1[0] * p1[0] * pow(2 * p1[1], SECP256K1_P - 2, SECP256K1_P)
+        ) % SECP256K1_P
+    else:
+        lam = (
+            (p2[1] - p1[1]) * pow(p2[0] - p1[0], SECP256K1_P - 2, SECP256K1_P)
+        ) % SECP256K1_P
+    x3 = (lam * lam - p1[0] - p2[0]) % SECP256K1_P
+    return (x3, (lam * (p1[0] - x3) - p1[1]) % SECP256K1_P)
+
+
+def point_mul(p: Point, n: int) -> Point:
+    r = None
+    for i in range(256):
+        if (n >> i) & 1:
+            r = point_add(r, p)
+        p = point_add(p, p)
+    return r
+
+
+def lift_x(x: int) -> Point:
+    if x >= SECP256K1_P:
+        return None
+    y_sq = (pow(x, 3, SECP256K1_P) + 7) % SECP256K1_P
+    y = pow(y_sq, (SECP256K1_P + 1) // 4, SECP256K1_P)
+    if pow(y, 2, SECP256K1_P) != y_sq:
+        return None
+    return (x, y if y & 1 == 0 else SECP256K1_P - y)
+
+
+def schnorr_verify(msg: bytes, pubkey: bytes, sig: bytes) -> bool:
+    """BIP 340 Verify(pk, m, sig)"""
+    if len(pubkey) != 32 or len(sig) != 64:
+        return False
+    P = lift_x(int.from_bytes(pubkey, "big"))
+    r = int.from_bytes(sig[0:32], "big")
+    s = int.from_bytes(sig[32:64], "big")
+    if P is None or r >= SECP256K1_P or s >= SECP256K1_N:
+        return False
+    e = (
+        int.from_bytes(
+            tagged_hash("BIP0340/challenge", sig[0:32] + pubkey + msg), "big"
+        )
+        % SECP256K1_N
+    )
+    R = point_add(point_mul(SECP256K1_G, s), point_mul(P, SECP256K1_N - e))
+    return R is not None and R[1] % 2 == 0 and R[0] == r
+
+
+def schnorr_sign(msg: bytes, seckey: bytes, aux_rand: bytes) -> bytes:
+    """BIP 340 Sign(sk, m, a)"""
+    d0 = int.from_bytes(seckey, "big")
+    P = point_mul(SECP256K1_G, d0) if 0 < d0 < SECP256K1_N else None
+    if P is None:
+        raise ValueError("the secret key must be an integer in the range 1..n-1")
+    d = d0 if P[1] % 2 == 0 else SECP256K1_N - d0
+    aux = tagged_hash("BIP0340/aux", aux_rand)
+    t = bytes(x ^ y for x, y in zip(d.to_bytes(32, "big"), aux))
+    px = P[0].to_bytes(32, "big")
+    k0 = int.from_bytes(tagged_hash("BIP0340/nonce", t + px + msg), "big") % SECP256K1_N
+    R = point_mul(SECP256K1_G, k0) if k0 else None
+    if R is None:
+        raise ValueError("the nonce is zero")
+    k = k0 if R[1] % 2 == 0 else SECP256K1_N - k0
+    rx = R[0].to_bytes(32, "big")
+    e = (
+        int.from_bytes(tagged_hash("BIP0340/challenge", rx + px + msg), "big")
+        % SECP256K1_N
+    )
+    return rx + ((k + e * d) % SECP256K1_N).to_bytes(32, "big")
+
+
+def parse_tx(raw: bytes) -> Dict[str, Any]:
+    """Parse a serialized transaction, with or without witness data"""
+    pos = 0
+
+    def take(n: int) -> bytes:
+        nonlocal pos
+        out = raw[pos : pos + n]
+        if len(out) != n:
+            raise ValueError("parse_tx: truncated transaction")
+        pos += n
+        return out
+
+    def take_compact_size() -> int:
+        first = take(1)[0]
+        if first < 0xFD:
+            return first
+        return int.from_bytes(take({0xFD: 2, 0xFE: 4, 0xFF: 8}[first]), "little")
+
+    tx: Dict[str, Any] = {"version": take(4)}
+    has_witness = raw[pos : pos + 2] == b"\x00\x01"
+    if has_witness:
+        take(2)
+    tx["inputs"] = []
+    for _ in range(take_compact_size()):
+        outpoint = take(36)
+        script_sig = take(take_compact_size())
+        tx["inputs"].append(
+            {"outpoint": outpoint, "script_sig": script_sig, "sequence": take(4)}
+        )
+    tx["outputs"] = []
+    for _ in range(take_compact_size()):
+        amount = take(8)
+        tx["outputs"].append(amount + serialize_varbytes(take(take_compact_size())))
+    tx["witnesses"] = []
+    for _ in tx["inputs"]:
+        count = take_compact_size() if has_witness else 0
+        tx["witnesses"].append([take(take_compact_size()) for _ in range(count)])
+    tx["locktime"] = take(4)
+    if pos != len(raw):
+        raise ValueError("parse_tx: trailing bytes")
+    return tx
+
+
+def serialize_tx_without_witness(tx: Dict[str, Any]) -> bytes:
+    out: bytes = tx["version"] + get_compact_size(len(tx["inputs"]))
+    for txin in tx["inputs"]:
+        out += (
+            txin["outpoint"] + serialize_varbytes(txin["script_sig"]) + txin["sequence"]
+        )
+    out += get_compact_size(len(tx["outputs"])) + b"".join(tx["outputs"])
+    out += tx["locktime"]
+    return out
+
+
+# (amount in satoshis, scriptPubKey) of each output a transaction spends
+SpentOutputs = List[Tuple[int, bytes]]
+
+SIGHASH_TYPES = (0x00, 0x01, 0x02, 0x03, 0x81, 0x82, 0x83)
+
+
+def signature_message(
+    tx: Dict[str, Any],
+    spent: SpentOutputs,
+    in_pos: int,
+    hash_type: int,
+    leaf_hash: bytes,
+    annex: Optional[bytes],
+) -> bytes:
+    """The BIP 341 signature message of a script path spend, with the leading
+    epoch byte and the BIP 342 extension, as hashed with TapSighash"""
+    if hash_type not in SIGHASH_TYPES:
+        raise ValueError(f"undefined hash type {hash_type:#04x}")
+    output_type = 0x01 if hash_type == 0x00 else hash_type & 3
+    anyone_can_pay = hash_type & 0x80
+    msg: bytes = b"\x00" + bytes([hash_type]) + tx["version"] + tx["locktime"]
+    if not anyone_can_pay:
+        msg += sha256(b"".join(txin["outpoint"] for txin in tx["inputs"]))
+        msg += sha256(b"".join(amount.to_bytes(8, "little") for amount, _ in spent))
+        msg += sha256(b"".join(serialize_varbytes(spk) for _, spk in spent))
+        msg += sha256(b"".join(txin["sequence"] for txin in tx["inputs"]))
+    if output_type == 0x01:
+        msg += sha256(b"".join(tx["outputs"]))
+    msg += bytes([2 + (annex is not None)])  # spend_type, ext_flag 1
+    if anyone_can_pay:
+        txin = tx["inputs"][in_pos]
+        amount, spk = spent[in_pos]
+        msg += txin["outpoint"] + amount.to_bytes(8, "little")
+        msg += serialize_varbytes(spk) + txin["sequence"]
+    else:
+        msg += in_pos.to_bytes(4, "little")
+    if annex is not None:
+        msg += sha256(serialize_varbytes(annex))
+    if output_type == 0x03:
+        if in_pos >= len(tx["outputs"]):
+            raise ValueError("SIGHASH_SINGLE without a matching output")
+        msg += sha256(tx["outputs"][in_pos])
+    return msg + leaf_hash + b"\x00" + b"\xff\xff\xff\xff"
+
+
+def verify_p2mr_spend(
+    tx: Dict[str, Any], spent: SpentOutputs, in_pos: int
+) -> Optional[str]:
+    """Check input in_pos against the P2MR output it spends, following BIP 360
+    Script Validation. Returns None if the spend is valid, else the reason in
+    the words of the invalidSpending errors."""
+    stack = list(tx["witnesses"][in_pos])
+    program = spent[in_pos][1][2:]
+    if not stack:
+        return "empty witness"
+    if len(stack) < 2:
+        return "fewer than two witness elements"
+    if len(stack) == 2 and stack[-1][:1] == b"\x50":
+        return "annex with fewer than two remaining witness elements"
+    annex = None
+    if len(stack) >= 3 and stack[-1][:1] == b"\x50":
+        annex = stack.pop()
+    control = stack.pop()
+    script = stack.pop()
+    depth, remainder = divmod(len(control) - 1, 32)
+    if len(control) < 1 or remainder or depth > CONTROL_MAX_NODE_COUNT:
+        return "invalid control block size"
+    if control[0] & 1 == 0:
+        return "invalid control byte"
+    leaf_version = control[0] & 0xFE
+    leaf_hash = tagged_hash(
+        "TapLeaf", bytes([leaf_version]) + serialize_varbytes(script)
+    )
+    node = leaf_hash
+    for j in range(depth):
+        node = tapbranch_hash(node, control[1 + 32 * j : 33 + 32 * j])
+    if node != program:
+        return "witness program mismatch"
+    if leaf_version != 0xC0:
+        return None  # unknown leaf version: unencumbered
+    return run_checksig_leaf(tx, spent, in_pos, script, stack, leaf_hash, annex)
+
+
+def run_checksig_leaf(
+    tx: Dict[str, Any],
+    spent: SpentOutputs,
+    in_pos: int,
+    script: bytes,
+    stack: List[bytes],
+    leaf_hash: bytes,
+    annex: Optional[bytes],
+) -> Optional[str]:
+    """Execute a "<32-byte key> OP_CHECKSIG" tapscript leaf (BIP 342)"""
+    if len(script) != 34 or script[0] != 0x20 or script[33] != 0xAC:
+        raise NotImplementedError(f"tapscript leaf {script.hex()} is not supported")
+    if not stack:
+        return "missing signature"
+    if len(stack) != 1 or not stack[0]:
+        return "script failed"
+    sig = stack[0]
+    hash_type = 0x00
+    if len(sig) == 65:
+        hash_type = sig[64]
+        if hash_type == 0x00 or hash_type not in SIGHASH_TYPES:
+            return "invalid hash type"
+        sig = sig[:64]
+    if len(sig) != 64:
+        return "invalid signature"
+    try:
+        msg = signature_message(tx, spent, in_pos, hash_type, leaf_hash, annex)
+    except ValueError:
+        return "invalid hash type"
+    if not schnorr_verify(tagged_hash("TapSighash", msg), script[1:33], sig):
+        return "invalid signature"
+    return None
+
+
+#
 # BIP-360 Test Code
 #
 def collect_leaf_hashes(tree: ScriptTree) -> List[bytes]:
@@ -432,6 +704,134 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
         return False
 
 
+def check(condition: Any, message: str) -> None:
+    """Raise AssertionError unless condition holds. Unlike assert, this still
+    runs under python -O."""
+    if not condition:
+        raise AssertionError(message)
+
+
+def collect_leaves(tree: ScriptTree) -> List[Dict[str, Any]]:
+    """Leaves in tree declaration order, the order of collect_leaf_hashes and
+    collect_control_blocks"""
+    if isinstance(tree, dict):
+        return [tree]
+    return [leaf for sub in tree for leaf in collect_leaves(sub)]
+
+
+def check_valid_spend(group: Dict[str, Any], inp: Dict[str, Any]) -> None:
+    """Rederive one scriptPathSpending input and check that it validates"""
+    tx = parse_tx(h2b(group["auxiliary"]["fullySignedTx"]))
+    spent = [
+        (u["amountSats"], h2b(u["scriptPubKey"])) for u in group["given"]["utxosSpent"]
+    ]
+    check(
+        serialize_tx_without_witness(tx).hex() == group["given"]["rawUnsignedTx"],
+        "rawUnsignedTx is not fullySignedTx without its witnesses",
+    )
+    group_hashes = {
+        "hashPrevouts": b"".join(txin["outpoint"] for txin in tx["inputs"]),
+        "hashAmounts": b"".join(amount.to_bytes(8, "little") for amount, _ in spent),
+        "hashScriptPubkeys": b"".join(serialize_varbytes(spk) for _, spk in spent),
+        "hashSequences": b"".join(txin["sequence"] for txin in tx["inputs"]),
+        "hashOutputs": b"".join(tx["outputs"]),
+    }
+    for key, data in group_hashes.items():
+        check(sha256(data).hex() == group["intermediary"][key], f"{key} mismatch")
+
+    given, inter = inp["given"], inp["intermediary"]
+    in_pos = given["txinIndex"]
+    tree = given["scriptTree"]
+    k = [leaf["id"] for leaf in collect_leaves(tree)].index(given["leafId"])
+    leaf_hash = collect_leaf_hashes(tree)[k]
+    merkle_root = compute_merkle_root(tree, 0)
+    control_block = collect_control_blocks(tree)[k]
+    check(leaf_hash.hex() == inter["leafHash"], f"leafHash mismatch: {leaf_hash.hex()}")
+    check(
+        merkle_root.hex() == inter["merkleRoot"],
+        f"merkleRoot mismatch: {merkle_root.hex()}",
+    )
+    check(
+        control_block.hex() == inter["controlBlock"],
+        f"controlBlock mismatch: {control_block.hex()}",
+    )
+    check(
+        spent[in_pos][1] == b"\x52\x20" + merkle_root,
+        "scriptPubKey is not OP_2 <merkle root>",
+    )
+    check(
+        [w.hex() for w in tx["witnesses"][in_pos]] == inp["expected"]["witness"],
+        "witness differs from the one in fullySignedTx",
+    )
+    witness = tx["witnesses"][in_pos]
+    annex = witness[-1] if len(witness) >= 3 and witness[-1][:1] == b"\x50" else None
+    check(
+        (annex.hex() if annex else None) == given["annex"],
+        "annex differs from the one in the witness",
+    )
+    if given["privkey"] is not None:
+        msg = signature_message(tx, spent, in_pos, given["hashType"], leaf_hash, annex)
+        check(msg.hex() == inter["sigMsg"], f"sigMsg mismatch: {msg.hex()}")
+        sighash = tagged_hash("TapSighash", msg)
+        check(sighash.hex() == inter["sigHash"], "sigHash mismatch")
+        sig = schnorr_sign(sighash, h2b(given["privkey"]), bytes(32))
+        if given["hashType"] != 0:
+            sig += bytes([given["hashType"]])
+        check(witness[0] == sig, "witness signature is not privkey's with all-zero aux")
+    error = verify_p2mr_spend(tx, spent, in_pos)
+    check(error is None, f"valid spend rejected: {error}")
+
+
+def check_invalid_spend(v: Dict[str, Any]) -> None:
+    """Check that one invalidSpending case fails for the reason it gives"""
+    given = v["given"]
+    tx = parse_tx(h2b(given["rawTx"]))
+    # A case with more than one input names it with txinIndex and gives
+    # utxosSpent, as the valid groups do. The others spend input 0.
+    utxos = given["utxosSpent"] if "utxosSpent" in given else [given["utxoSpent"]]
+    in_pos = given.get("txinIndex", 0)
+    spent = [(u["amountSats"], h2b(u["scriptPubKey"])) for u in utxos]
+    check(len(spent) == len(tx["inputs"]), "one spent output per input")
+    spk = spent[in_pos][1]
+    check(
+        len(spk) == 34 and spk[:2] == b"\x52\x20",
+        "scriptPubKey is not OP_2 <32 bytes>",
+    )
+    error = verify_p2mr_spend(tx, spent, in_pos)
+    check(
+        error == v["expected"]["error"],
+        f"expected {v['expected']['error']!r}, got {error!r}",
+    )
+
+
+def run_spend_case(name: str, case: Callable[..., None], *args: Any) -> bool:
+    """Run one spend-path case. Returns True if passed."""
+    try:
+        case(*args)
+        print(f"PASSED '{name}'")
+        return True
+    except (AssertionError, ValueError, NotImplementedError) as e:
+        print(f"FAILED '{name}': {e}")
+        return False
+
+
+def run_spending_tests(path: str) -> int:
+    """Run the spend-path test vectors. Returns the number of failed cases."""
+    with open(path, "r") as f:
+        data = json.load(f)
+
+    results = []
+    for gi, group in enumerate(data["scriptPathSpending"]):
+        for inp in group["inputSpending"]:
+            name = f"group {gi} input {inp['given']['txinIndex']}"
+            results.append(run_spend_case(name, check_valid_spend, group, inp))
+    for v in data["invalidSpending"]:
+        results.append(run_spend_case(v["id"], check_invalid_spend, v))
+
+    print(f"\n{sum(results)}/{len(results)} spend-path tests passed successfully.")
+    return len(results) - sum(results)
+
+
 def negative_structure_tests() -> None:
     """Malformed trees must raise -- never silently return a wrong root -- including under python -O."""
     print("\nRunning negative structure tests...")
@@ -478,6 +878,9 @@ def BIP360_tests() -> None:
         passed = sum(run_single_test(v, i + 1) for i, v in enumerate(test_vectors))
         failed += len(test_vectors) - passed
         print(f"\n{passed}/{len(test_vectors)} BIP-360 tests passed successfully.")
+
+    print("\np2mr_spending.json")
+    failed += run_spending_tests("../common/tests/data/p2mr_spending.json")
     negative_structure_tests()
     if failed:
         raise SystemExit(f"BIP-360 test vectors failed: {failed}")
