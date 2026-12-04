@@ -469,14 +469,18 @@ def BIP360_tests() -> None:
     """Run all BIP-360 Test Vectors."""
     print("\nRunning BIP-0360 Pay-to-Merkle-Root (P2MR) Tests...")
 
+    failed = 0
     for name in ("p2mr_construction.json", "p2mr_pqc_construction.json"):
         with open(f"../common/tests/data/{name}", "r") as f:
             test_vectors = json.load(f)["test_vectors"]
 
         print(f"\n{name}")
         passed = sum(run_single_test(v, i + 1) for i, v in enumerate(test_vectors))
+        failed += len(test_vectors) - passed
         print(f"\n{passed}/{len(test_vectors)} BIP-360 tests passed successfully.")
     negative_structure_tests()
+    if failed:
+        raise SystemExit(f"BIP-360 test vectors failed: {failed}")
 
 
 if __name__ == "__main__":
