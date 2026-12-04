@@ -1,6 +1,6 @@
 {
  "version": 1,
- "comment": "BIP 360 P2MR spend-path test vectors. Deterministic: privkeys are sha256('p2mr_spending/key/<n>'), prevout txids sha256('p2mr_spending/prevout/<n>'), BIP 340 signing with all-zero aux. In the first group, the trees for txinIndex 3 and 4 are p2mr_single_leaf_script_tree and p2mr_different_version_leaves from p2mr_construction.json. For inputs spent without a signature, privkey/hashType/annex/sigMsg/sigHash are null.",
+ "comment": "BIP 360 P2MR spend-path test vectors. Deterministic: privkeys are sha256('p2mr_spending/key/<n>'), prevout txids sha256('p2mr_spending/prevout/<n>') in internal byte order, BIP 340 signing with all-zero aux. In the first group, the trees for txinIndex 3 and 4 are p2mr_single_leaf_script_tree and p2mr_different_version_leaves from p2mr_construction.json, and the fourth group also reuses p2mr_single_leaf_script_tree. For inputs spent without a signature, privkey/hashType/sigMsg/sigHash are null, and annex is null unless the input carries one. The scriptTree of txinIndex 5 in the first group is 128 arrays deep, which puts this file at a JSON nesting depth of 135, past the default depth limit of some parsers (serde_json's is 128).",
  "scriptPathSpending": [
   {
    "given": {
@@ -1450,6 +1450,59 @@
    "auxiliary": {
     "fullySignedTx": "020000000001012f3f41fa23d33ce24c9a6d42aedcfa28218ace3515530b093a2d4277cc4a807f0b00000000fdffffff01888a0100000000001600149b56225c85821fe9adb5abfded9ca33475130ce102016a21fbc2e1db7e44fea793ef1b6aad64e78d7ef6cae882b5720a3e37ff7b1ad53ba27800000000"
    }
+  },
+  {
+   "given": {
+    "rawUnsignedTx": "020000000125de4277aec8480088613b47808078de2463cbbacb49af6079158eddc35b08610c00000000fdffffff01708e0100000000001600149b56225c85821fe9adb5abfded9ca33475130ce100000000",
+    "utxosSpent": [
+     {
+      "scriptPubKey": "5220c525714a7f49c28aedbbba78c005931a81c234b2f6c99a73e4d06082adc8bf2b",
+      "amountSats": 112000
+     }
+    ]
+   },
+   "intermediary": {
+    "hashAmounts": "70d48810821ed4fff6be8b5f581e529159dbba5fa0cee915aad804bc10fca30f",
+    "hashOutputs": "b208f52df884eee54bea98b67a0ef27ef9d4ac32a821c0f10cd85358bff3e497",
+    "hashPrevouts": "c8db0e4b1ea5683915146c16ff1ea14cf7b199bcc123fb572acca0f469930e41",
+    "hashScriptPubkeys": "2725966fb2e009df6a2e83d264a20082c5a66278f364d2fa4a5f1e820b1e7eed",
+    "hashSequences": "23e9829bfb4e23fbd3c4848baa035af15d73bcb83e510f7f097f90a21a4280d2"
+   },
+   "inputSpending": [
+    {
+     "given": {
+      "txinIndex": 0,
+      "scriptTree": {
+       "id": 0,
+       "script": "20b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007ac",
+       "asm": "b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007 OP_CHECKSIG",
+       "leafVersion": 192
+      },
+      "leafId": 0,
+      "privkey": null,
+      "hashType": null,
+      "annex": "5070326d722064657074682d3020616e6e6578"
+     },
+     "intermediary": {
+      "leafHash": "c525714a7f49c28aedbbba78c005931a81c234b2f6c99a73e4d06082adc8bf2b",
+      "merkleRoot": "c525714a7f49c28aedbbba78c005931a81c234b2f6c99a73e4d06082adc8bf2b",
+      "controlBlock": "c1",
+      "sigMsg": null,
+      "sigHash": null
+     },
+     "expected": {
+      "witness": [
+       "20b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007ac",
+       "c1",
+       "5070326d722064657074682d3020616e6e6578"
+      ]
+     },
+     "comment": "p2mr_single_leaf_script_tree with an annex: three witness elements, the annex is removed and the depth-0 rule applies"
+    }
+   ],
+   "auxiliary": {
+    "fullySignedTx": "0200000000010125de4277aec8480088613b47808078de2463cbbacb49af6079158eddc35b08610c00000000fdffffff01708e0100000000001600149b56225c85821fe9adb5abfded9ca33475130ce1032220b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007ac01c1135070326d722064657074682d3020616e6e657800000000"
+   }
   }
  ],
  "invalidSpending": [
@@ -1592,6 +1645,20 @@
     "error": "invalid hash type"
    },
    "comment": "0x80 is not a defined hash type. The signature is over the message TaprootSignatureMsg in Bitcoin Core's test framework builds for 0x80, which has no sha_outputs, so an implementation that builds the same message can reject this spend only by the hash type check. Applied to 0x80, the SigMsg steps of BIP 341 would include sha_outputs, and an implementation that follows them also rejects this spend by the signature"
+  },
+  {
+   "id": "p2mr_spend_explicit_default_hash_type",
+   "given": {
+    "rawTx": "020000000001013dcbe4adeac7da46f817a2736ed551cf039c1821c46096a48ed431654721f0810000000000fdffffff01905f0100000000001600149b56225c85821fe9adb5abfded9ca33475130ce103412f3c0e7e0205603d37c74508d8cced22bb217ce2ee5f75f4e3acc5604783ab7134622eb6042ce6665deca5167aa5cb1c65db9e859868c804610186bbb2ed362a002220da9e2f49a6ccb36f2b73e424b463ee11c233994da1f38e76762ceb4b587924f2ac21c1c2e1db7e44fea793ef1b6aad64e78d7ef6cae882b5720a3e37ff7b1ad53ba27800000000",
+    "utxoSpent": {
+     "scriptPubKey": "522086f6637557256e2690b1b29cc2cbaebc164f1e2d1b6eeb81ebae1e42f5f5b256",
+     "amountSats": 100000
+    }
+   },
+   "expected": {
+    "error": "invalid hash type"
+   },
+   "comment": "a 65-byte signature whose last byte is 0x00; the first 64 bytes are a valid SIGHASH_DEFAULT signature, so only the rule that 0x00 takes the 64-byte form rejects it"
   }
  ]
 }
