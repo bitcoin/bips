@@ -81,9 +81,7 @@ def serialize_varbytes(b: bytes) -> bytes:
 # P2MR-specific Functions
 #
 def tapleaf_hash(script: bytes, tapleaf_ver: int = 0xc0) -> bytes:
-    """Hash function for tree leaves"""
-    if not script:
-        raise ValueError("tapleaf_hash: script is required")
+    """Hash function for tree leaves. An empty script is a valid leaf (BIP 341)."""
     leaf = bytes([tapleaf_ver & 0xfe]) + serialize_varbytes(script)
     return tagged_hash("TapLeaf", leaf)
 
