@@ -28,7 +28,7 @@ from frost_ref.signing import (
     partial_sig_verify_internal,
 )
 from secp256k1lab.keys import pubkey_gen_plain
-from secp256k1lab.secp256k1 import G
+from secp256k1lab.secp256k1 import G, GE
 from secp256k1lab.bip340 import schnorr_verify
 from secp256k1lab.util import int_from_bytes
 from trusted_dealer import trusted_dealer_keygen
@@ -398,7 +398,15 @@ def test_det_sign_vectors():
             # For a sole signer, aggothernonce is None and the aggnonce equals
             # the signer's own pubnonce; skip the multi-party aggregation path.
             if aggothernonce is not None:
-                aggnonce_tmp = nonce_agg([pubnonce, aggothernonce])
+                aggnonce_tmp = b"".join(
+                    (
+                        GE.from_bytes_compressed(pubnonce[i : i + 33])
+                        + GE.from_bytes_compressed_with_infinity(
+                            aggothernonce[i : i + 33]
+                        )
+                    ).to_bytes_compressed_with_infinity()
+                    for i in (0, 33)
+                )
             else:
                 aggnonce_tmp = pubnonce
             session_ctx = SessionContext(

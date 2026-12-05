@@ -165,6 +165,7 @@ def generate_nonce_agg_vectors():
     INVALID_TAG_IDX = 4
     INVALID_XCOORD_IDX = 5
     INVALID_EXCEEDS_FIELD_IDX = 6
+    INVALID_ZERO_IDX = 7
 
     pubnonces = hex_list_to_bytes(
         [
@@ -175,6 +176,7 @@ def generate_nonce_agg_vectors():
             "04FF406FFD8ADB9CD29877E4985014F66A59F6CD01C0E88CAA8E5F3166B1F676A60248C264CDD57D3C24D79990B0F865674EB62A0F9018277A95011B41BFC193B833",
             "03FF406FFD8ADB9CD29877E4985014F66A59F6CD01C0E88CAA8E5F3166B1F676A60248C264CDD57D3C24D79990B0F865674EB62A0F9018277A95011B41BFC193B831",
             "03FF406FFD8ADB9CD29877E4985014F66A59F6CD01C0E88CAA8E5F3166B1F676A602FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC30",
+            "0000000000000000000000000000000000000000000000000000000000000000000248C264CDD57D3C24D79990B0F865674EB62A0F9018277A95011B41BFC193B833",
         ]
     )
     vectors["pubnonces"] = bytes_list_to_hex(pubnonces)
@@ -244,6 +246,20 @@ def generate_nonce_agg_vectors():
         {
             "tc_id": tc_id,
             "comment": "Public nonce is invalid: second half's x-coordinate exceeds the field size",
+            "pubnonce_indices": pubnonce_indices,
+            "error": error,
+        }
+    )
+    tc_id += 1
+    pubnonce_indices = [0, INVALID_ZERO_IDX]
+    curr_pubnonces = [pubnonces[i] for i in pubnonce_indices]
+    error = expect_exception(
+        lambda: nonce_agg(curr_pubnonces), InvalidContributionError
+    )
+    vectors["error_tests"].append(
+        {
+            "tc_id": tc_id,
+            "comment": "Public nonce is invalid: first half is all zeros",
             "pubnonce_indices": pubnonce_indices,
             "error": error,
         }

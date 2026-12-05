@@ -183,6 +183,13 @@ class SigAggGroupBuilder:
             COMMON_MSGS[0],
             "Aggregation with three tweaks applied (one plain, two x-only)",
         )
+        self._append_valid(
+            self.min_s,
+            [0, 1, 2],
+            [False, True, False],
+            COMMON_MSGS[0],
+            "Aggregation with three tweaks applied (two plain, one x-only)",
+        )
         # Dropped when t == n: the full set equals the minimum set, so the signature is identical.
         if t < n:
             self._append_valid(

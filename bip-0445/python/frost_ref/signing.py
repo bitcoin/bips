@@ -37,9 +37,11 @@ MAX_PARTICIPANTS = 128
 #   - InvalidContributionError for indicating that a signer (or the
 #     coordinator) is misbehaving in the protocol.
 #
-# Byte arrays received from other parties (pubnonces, aggnonce, aggothernonce,
-# psigs) are always length-checked. The signer's own inputs are assumed to have
-# the lengths the BIP specifies (only nonce_gen and apply_tweak check them).
+# Length-check failures raise ValueError, not InvalidContributionError, even for
+# byte arrays received from another party (pubnonces, aggnonce, aggothernonce,
+# psigs). partial_sig_verify returns False for a wrong-length psig, since its
+# failure already means "invalid". Wrong-length pubshares and thresh_pk are left
+# to the secp256k1lab parsers.
 #
 # Assertions are used to (1) satisfy the type-checking system, and (2) check for
 # inconvenient events that can't happen except with negligible probability (e.g.
@@ -293,8 +295,10 @@ def nonce_gen(
 ) -> Tuple[bytearray, bytes]:
     if secshare is not None and len(secshare) != 32:
         raise ValueError("The optional secshare must be a 32-byte array.")
-    if signer_id is not None and not 0 <= signer_id <= 2**32 - 1:
-        raise ValueError("The optional signer_id must be a 4-byte integer.")
+    if signer_id is not None and not 0 <= signer_id < MAX_PARTICIPANTS:
+        raise ValueError(
+            f"The optional signer_id must be less than {MAX_PARTICIPANTS}."
+        )
     if pubshare is not None and len(pubshare) != 33:
         raise ValueError("The optional pubshare must be a 33-byte array.")
     if thresh_pk_xonly is not None and len(thresh_pk_xonly) != 32:
@@ -393,10 +397,17 @@ def get_session_values(
         raise ValueError("The aggnonce must be a 66-byte array.")
     # the signers are a set, so serialize_ids sorts to keep b independent of ids order
     ser_ids = serialize_ids(ids)
+    g = Scalar(1) if Q.has_even_y() else Scalar(-1)
+    share_negated = 0 if g * gacc == Scalar(1) else 1
     b = Scalar.from_bytes_wrapping(
         tagged_hash(
             FROST_TAG_NONCECOEF,
-            len(ids).to_bytes(4, "big") + ser_ids + aggnonce + Q.to_bytes_xonly() + msg,
+            len(ids).to_bytes(4, "big")
+            + ser_ids
+            + aggnonce
+            + Q.to_bytes_xonly()
+            + share_negated.to_bytes(1, "big")
+            + msg,
         )
     )
     assert b != 0
@@ -425,6 +436,10 @@ def serialize_ids(ids: List[int]) -> bytes:
 def sign(
     secnonce: bytearray, secshare: bytes, signer_id: int, session_ctx: SessionContext
 ) -> bytes:
+    if len(secnonce) != 64:
+        raise ValueError("The secnonce must be a 64-byte array.")
+    if len(secshare) != 32:
+        raise ValueError("The secshare must be a 32-byte array.")
     (Q, gacc, _, ids, pubshares, b, R, e) = get_session_values(session_ctx)
     try:
         k_1_ = Scalar.from_bytes_nonzero_checked(bytes(secnonce[0:32]))
@@ -515,6 +530,10 @@ def deterministic_sign(
         raise ValueError(
             "The aggothernonce must be present and a 66-byte array when u > 1."
         )
+    if len(secshare) != 32:
+        raise ValueError("The secshare must be a 32-byte array.")
+    if aux_rand is not None and len(aux_rand) != 32:
+        raise ValueError("The optional aux_rand must be a 32-byte array.")
     tweak_ctx = thresh_pubkey_and_tweak(thresh_pk, tweaks, is_xonly)
     Q, gacc, _ = tweak_ctx
     tweaked_thresh_pk_xonly = get_xonly_pk(tweak_ctx)
@@ -570,11 +589,15 @@ def deterministic_sign(
     if aggothernonce is None:
         aggnonce = pubnonce
     else:
+        # aggothernonce may hold infinity in either half, which nonce_agg rejects, so parse and add outside it.
         try:
-            aggnonce = nonce_agg([pubnonce, aggothernonce])
-        except InvalidContributionError:
-            # pubnonce is always valid, so any failure is due to aggothernonce.
+            R1_other = GE.from_bytes_compressed_with_infinity(aggothernonce[0:33])
+            R2_other = GE.from_bytes_compressed_with_infinity(aggothernonce[33:66])
+        except ValueError:
             raise InvalidContributionError(None, "aggothernonce")
+        aggnonce = (R1_partial + R1_other).to_bytes_compressed_with_infinity() + (
+            R2_partial + R2_other
+        ).to_bytes_compressed_with_infinity()
     session_ctx = SessionContext(
         n, t, ids, pubshares, thresh_pk, aggnonce, tweaks, is_xonly, msg
     )

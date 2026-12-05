@@ -32,9 +32,6 @@ RANDS = [
     bytes.fromhex("B664640DA62E96ACAF94BDD3C892B1C1952304E7C98103EA9729891155BA99EF"),
 ]
 
-AGGOTHERNONCE_FIRST_HALF_ZERO = bytes.fromhex(
-    "0000000000000000000000000000000000000000000000000000000000000000000287BF891D2A6DEAEBADC909352AA9405D1428C15F4B75F04DAE642A95C2548480"
-)
 AGGOTHERNONCE_BAD_POINT = bytes.fromhex(
     "0353BC2314D46C813AF81317AF1BDF99816B6444E416BB8D3DC04ACB2F5388D1AC020000000000000000000000000000000000000000000000000000000000000009"
 )
@@ -106,8 +103,13 @@ class DetSignGroupBuilder:
         tweaks: List[bytes],
         is_xonly: List[bool],
         comment: str,
+        aggothernonce: Optional[bytes] = None,
     ) -> Tuple[bytes, bytes]:
-        curr_aggothernonce = self._derive_aggothernonce(ids, signer_id, msg, aux_rand)
+        curr_aggothernonce = (
+            aggothernonce
+            if aggothernonce is not None
+            else self._derive_aggothernonce(ids, signer_id, msg, aux_rand)
+        )
         # A null pubshare_indices is a session whose public share list is absent.
         pubshares = (
             None
@@ -231,6 +233,30 @@ class DetSignGroupBuilder:
             "Signing without the public share list",
         )
         assert result_no_pubshares == result_min
+        other = self._derive_aggothernonce([0, 1, 2], 0, COMMON_MSGS[0], RANDS[2])
+        assert other is not None and other[33:] != bytes(33)
+        self._append_valid(
+            0,
+            [0, 1, 2],
+            [0, 1, 2],
+            RANDS[2],
+            COMMON_MSGS[0],
+            [],
+            [],
+            "Aggregate of the other signers' nonces is the point at infinity in both halves",
+            aggothernonce=bytes(66),
+        )
+        self._append_valid(
+            0,
+            [0, 1, 2],
+            [0, 1, 2],
+            RANDS[2],
+            COMMON_MSGS[0],
+            [],
+            [],
+            "Aggregate of the other signers' nonces is the point at infinity in its first half only",
+            aggothernonce=bytes(33) + other[33:],
+        )
         # u = min(t+1, n) signers, excluding id 0 where possible.
         shifted = get_subset(self.cfg, "tplus1_shifted")
         rev = list(reversed(shifted))
@@ -425,19 +451,6 @@ class DetSignGroupBuilder:
             "invalid_contrib",
             "Aggregate of the other signers' nonces is invalid: first half has an unknown tag 0x04",
             aggothernonce=AGGNONCE_WRONG_TAG,
-        )
-        self._append_error(
-            0,
-            self.min2,
-            self.min2,
-            0,
-            RANDS[0],
-            COMMON_MSGS[0],
-            [],
-            [],
-            "invalid_contrib",
-            "Aggregate of the other signers' nonces is invalid: first half is all zeros",
-            aggothernonce=AGGOTHERNONCE_FIRST_HALF_ZERO,
         )
         self._append_error(
             0,
