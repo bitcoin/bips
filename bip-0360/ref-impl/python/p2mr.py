@@ -351,21 +351,20 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
     try:
         # Error Case: P2MR misuse / presence of internal pubkey
         if v["has_internal_pubkey"]:
-            assert v["error"], "expected an error message"
+            if not v["error"]:
+                raise AssertionError("expected an error message")
             print(f"Error: {v['error']}")
 
         # Error Case: Null/missing tree
         elif v["script_tree"] is None:
-            assert (
-                v["merkle_root"] is None
-            ), f"expected merkle_root None for null tree, got {v['merkle_root']}"
-            assert (
-                v["leaf_hashes"] is None
-            ), f"expected leaf_hashes None for null tree, got {v['leaf_hashes']}"
-            assert (
-                v["script_pubkey"] is None
-            ), f"expected script_pubkey None for null tree, got {v['script_pubkey']}"
-            assert v["error"], "expected an error message"
+            if v["merkle_root"] is not None:
+                raise AssertionError(f"expected merkle_root None for null tree, got {v['merkle_root']}")
+            if v["leaf_hashes"] is not None:
+                raise AssertionError(f"expected leaf_hashes None for null tree, got {v['leaf_hashes']}")
+            if v["script_pubkey"] is not None:
+                raise AssertionError(f"expected script_pubkey None for null tree, got {v['script_pubkey']}")
+            if not v["error"]:
+                raise AssertionError("expected an error message")
             print(f"Error: {v['error']}")
 
         # General Case: Single- and Multi-Leaf script trees
@@ -374,27 +373,30 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
             derived_leaf_hashes = [
                 h.hex() for h in collect_leaf_hashes(v["script_tree"])
             ]
-            assert derived_leaf_hashes == v["leaf_hashes"], (
-                f"leaf hash mismatch:\n"
-                f"  derived: {derived_leaf_hashes}\n"
-                f"  expected: {v['leaf_hashes']}"
-            )
+            if derived_leaf_hashes != v["leaf_hashes"]:
+                raise AssertionError(
+                    f"leaf hash mismatch:\n"
+                    f"  derived: {derived_leaf_hashes}\n"
+                    f"  expected: {v['leaf_hashes']}"
+                )
             print("Leaf Hashes: [\n" + ",\n".join(derived_leaf_hashes) + "\n]")
 
             # test merkle root computation
             derived_merkle_root = compute_merkle_root(v["script_tree"]).hex()
-            assert derived_merkle_root == v["merkle_root"], (
-                f"merkle root mismatch: "
-                f"derived={derived_merkle_root}, expected={v['merkle_root']}"
-            )
+            if derived_merkle_root != v["merkle_root"]:
+                raise AssertionError(
+                    f"merkle root mismatch: "
+                    f"derived={derived_merkle_root}, expected={v['merkle_root']}"
+                )
             print(f"Merkle Root: {derived_merkle_root}")
 
             # test scriptPubkey formation
             derived_scriptPubkey = f"5220{derived_merkle_root}"
-            assert derived_scriptPubkey == v["script_pubkey"], (
-                f"scriptPubKey mismatch: "
-                f"derived={derived_scriptPubkey}, expected={v['script_pubkey']}"
-            )
+            if derived_scriptPubkey != v["script_pubkey"]:
+                raise AssertionError(
+                    f"scriptPubKey mismatch: "
+                    f"derived={derived_scriptPubkey}, expected={v['script_pubkey']}"
+                )
             print(f"ScriptPubkey: {derived_scriptPubkey}")
 
             # test address encoding
@@ -402,10 +404,11 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
                 derived_bip350_address = encode(
                     hrp="bc", witver=2, witprog=s2w(derived_merkle_root)
                 )
-                assert derived_bip350_address == v["bip350_address"], (
-                    f"bip350 address mismatch: "
-                    f"derived={derived_bip350_address}, expected={v['bip350_address']}"
-                )
+                if derived_bip350_address != v["bip350_address"]:
+                    raise AssertionError(
+                        f"bip350 address mismatch: "
+                        f"derived={derived_bip350_address}, expected={v['bip350_address']}"
+                    )
                 print(f"BIP350 Address: {derived_bip350_address}")
 
             # test control block derivation
@@ -413,11 +416,12 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
                 derived_control_blocks = [
                     cb.hex() for cb in collect_control_blocks(v["script_tree"])
                 ]
-                assert derived_control_blocks == v["script_path_control_blocks"], (
-                    f"control blocks mismatch:\n"
-                    f"  derived: {derived_control_blocks}\n"
-                    f"  expected: {v['script_path_control_blocks']}"
-                )
+                if derived_control_blocks != v["script_path_control_blocks"]:
+                    raise AssertionError(
+                        f"control blocks mismatch:\n"
+                        f"  derived: {derived_control_blocks}\n"
+                        f"  expected: {v['script_path_control_blocks']}"
+                    )
                 print(
                     "ScriptPathControlBlocks: [\n"
                     + ",\n".join(derived_control_blocks)
