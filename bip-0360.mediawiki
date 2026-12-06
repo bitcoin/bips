@@ -9,7 +9,7 @@
   Type: Specification
   Assigned: 2024-12-18
   License: BSD-3-Clause
-  Version: 0.12.1
+  Version: 0.12.2
   Requires: 340, 341, 342
 </pre>
 
@@ -240,7 +240,7 @@ A P2MR output is a native SegWit output (see [[bip-0141.mediawiki|BIP 141]]) wit
 * There must be at least two witness elements left.
 ** Call the second-to-last stack element ''s'', the script (as defined in [[bip-0341.mediawiki|BIP 341]]).
 ** The last stack element is called the control block ''c'', and must have length ''1 + 32 * m'', for a value of ''m'' that is an integer between 0 and 128, inclusive. Fail if it does not have such a length.
-** Let ''v = c[0] & 0xfe'' be the ''leaf version'' (as defined in [[bip-0341.mediawiki|BIP 341]]). To maintain ''leaf version'' encoding compatibility the last bit of c[0] is unused and must be 1.<ref>Why set the last bit of c[0] to one? Consider a faulty implementation that deserializes the ''leaf version'' as c[0] rather than c[0] & 0xfe for both P2TR and P2MR. If they test against P2MR outputs and require that last bit is 1, this deserialization bug will cause an immediate error.</ref>
+** Let ''v = c[0] & 0xfe'' be the ''leaf version'' (as defined in [[bip-0341.mediawiki|BIP 341]]). To maintain ''leaf version'' encoding compatibility the last bit of c[0] is unused and must be 1.<ref>Why set the last bit of c[0] to one? Consider a faulty implementation that deserializes the ''leaf version'' as c[0] rather than c[0] & 0xfe for both P2TR and P2MR. If they test against P2MR outputs and require that last bit is 1, this deserialization bug will cause an immediate error.</ref> Fail if ''c[0] & 1 = 0''.
 ** Let ''k<sub>0</sub> = hash<sub>TapLeaf</sub>(v || compact_size(size of s) || s)''; also call it the ''tapleaf hash''.
 ** For ''j'' in ''[0,1,...,m-1]'':
 *** Let ''e<sub>j</sub> = c[1+32j:33+32j]''.
@@ -257,6 +257,7 @@ The steps above follow the script path spend logic from [[bip-0341.mediawiki|BIP
 * The witness program is the Merkle root of the script tree and not a tweaked public key. This means that we skip directly to the BIP 341 script path validation.
 * We compute the script tree Merkle root ''r'' and compare it directly to the witness program ''q''.
 * The control block is ''1 + 32*m'' bytes, instead of ''33 + 32*m'' bytes.
+* The last bit of ''c[0]'' must be 1, instead of carrying the parity of the Y coordinate of ''Q''.
 * If the leaf script is at depth zero, script execution is skipped and validation automatically succeeds.
 
 ===Common Signature Message Construction===
@@ -319,7 +320,7 @@ Older wallets and nodes that have not been made compatible with SegWit version 2
 
 ==Security==
 
-P2MR outputs provide the same tapscript functionality as P2TR outputs, but with the quantum-vulnerable key path spend removed. The similarity between these output types enables users to easily migrate script trees from P2TR outputs to P2MR outputs for protection against long exposure quantum attacks. Wallets supporting only P2TR key path spends would need to migrate to using script trees. This is a straightforward migration as it only requires moving to a simple OP_CHECKSIG leaf script.
+P2MR outputs provide the same tapscript functionality as P2TR outputs, but with the quantum-vulnerable key path spend removed. The similarity between these output types enables users to easily migrate script trees from P2TR outputs to P2MR outputs for protection against long exposure quantum attacks. Wallets supporting only P2TR key path spends would need to migrate to using script trees. The key can move into an OP_CHECKSIG leaf script, but not as the only leaf, since depth-zero script trees are anyone-can-spend in P2MR.
 
 Protection from long exposure quantum attacks does not depend on the activation of post-quantum signatures in Bitcoin, but requires that users do not expose their public keys to attackers via public key reuse or other unsafe practices.
 
@@ -341,7 +342,7 @@ We also imagine the possibility of introducing multiple post-quantum signatures 
 
 ==Test Vectors and Reference Code==
 
-Test vector data for creation of P2MR UTXOs can be found [https://github.com/bitcoin/bips/blob/master/bip-0360/ref-impl/common/tests/data/p2mr_construction.json here].
+Test vector data for creation of P2MR UTXOs can be found [https://github.com/bitcoin/bips/blob/master/bip-0360/ref-impl/common/tests/data/p2mr_construction.json here]. Test vector data for spending P2MR UTXOs through the script path, valid and invalid, can be found [https://github.com/bitcoin/bips/blob/master/bip-0360/ref-impl/common/tests/data/p2mr_spending.json here].
 
 These test vectors build off of the test vectors for [[bip-0341.mediawiki|BIP 341]] (Taproot). One important distinction is that the P2MR test vectors do not include keypath spend scenarios.
 
@@ -415,6 +416,10 @@ A script tree output type, similar to Pay-to-Taproot (P2TR), but with the quantu
 
 To help implementers understand updates to this BIP, we keep a list of substantial changes.
 
+* __0.12.2__  (2026-12-03):
+** Fail if the last bit of c[0] is 0.
+** Add spend-path test vectors.
+** Stop suggesting a single-leaf tree for key path wallets.
 * __0.12.1__  (2026-07-24):
 ** Add Python example implementation for construction of BIP 360 outputs and control blocks.
 ** Remove Rust and JS example implementations, which were moved to [https://github.com/jbride/libbitcoinpqc-bindings https://github.com/jbride/libbitcoinpqc-bindings].
