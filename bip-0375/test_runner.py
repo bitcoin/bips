@@ -34,8 +34,6 @@ def validate_bip375_psbt(
     psbt_data: str, checks: list[str], debug: bool = False
 ) -> Tuple[bool, str]:
     """Performs sequential validation of a PSBT against BIP-375 rules"""
-    psbt = BIP375PSBT.from_base64(psbt_data)
-
     if checks is None:
         checks = [
             "psbt_structure",
@@ -46,8 +44,10 @@ def validate_bip375_psbt(
 
     for check_name in checks:
         if check_name not in CHECK_FUNCTIONS:
-            return False, f"Unknown check: {check_name}"
+            raise ValueError(f"Unknown check: {check_name}")
 
+    psbt = BIP375PSBT.from_base64(psbt_data)
+    for check_name in checks:
         check_fn = CHECK_FUNCTIONS[check_name]
 
         is_valid, msg = check_fn(psbt)
