@@ -80,9 +80,9 @@ def serialize_varbytes(b: bytes) -> bytes:
 #
 # P2MR-specific Functions
 #
-def tapleaf_hash(script: bytes, tapleaf_ver: int = 0xc0) -> bytes:
+def tapleaf_hash(script: bytes, tapleaf_ver: int = 0xC0) -> bytes:
     """Hash function for tree leaves. An empty script is a valid leaf (BIP 341)."""
-    leaf = bytes([tapleaf_ver & 0xfe]) + serialize_varbytes(script)
+    leaf = bytes([tapleaf_ver & 0xFE]) + serialize_varbytes(script)
     return tagged_hash("TapLeaf", leaf)
 
 
@@ -91,8 +91,11 @@ def tapbranch_hash(left: bytes, right: bytes) -> bytes:
     return tagged_hash("TapBranch", b"".join(sorted((left, right))))
 
 
-def compute_merkle_root(tree: ScriptTree, depth: int = 0) -> bytes:
-    """Recursively compute script tree merkle root"""
+def compute_merkle_root(tree: ScriptTree, depth: int) -> bytes:
+    """Recursively compute script tree merkle root
+
+    `depth` is required so that no call site silently resets the depth
+    budget; pass 0 when hashing a whole tree from its root."""
     if isinstance(tree, dict):  # Leaf
         version = tree["leafVersion"]
         script = h2b(tree["script"])
@@ -360,11 +363,17 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
         # Error Case: Null/missing tree
         elif v["script_tree"] is None:
             if v["merkle_root"] is not None:
-                raise AssertionError(f"expected merkle_root None for null tree, got {v['merkle_root']}")
+                raise AssertionError(
+                    f"expected merkle_root None for null tree, got {v['merkle_root']}"
+                )
             if v["leaf_hashes"] is not None:
-                raise AssertionError(f"expected leaf_hashes None for null tree, got {v['leaf_hashes']}")
+                raise AssertionError(
+                    f"expected leaf_hashes None for null tree, got {v['leaf_hashes']}"
+                )
             if v["script_pubkey"] is not None:
-                raise AssertionError(f"expected script_pubkey None for null tree, got {v['script_pubkey']}")
+                raise AssertionError(
+                    f"expected script_pubkey None for null tree, got {v['script_pubkey']}"
+                )
             if not v["error"]:
                 raise AssertionError("expected an error message")
             print(f"Error: {v['error']}")
@@ -390,6 +399,7 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
                     f"merkle root mismatch: "
                     f"derived={derived_merkle_root}, expected={v['merkle_root']}"
                 )
+
             print(f"Merkle Root: {derived_merkle_root}")
 
             # test scriptPubkey formation
@@ -447,7 +457,7 @@ def negative_structure_tests() -> None:
 
     # A ternary branch must be refused, never reduced to its first two children.
     try:
-        compute_merkle_root([leaf_a, leaf_b, leaf_c])
+        compute_merkle_root([leaf_a, leaf_b, leaf_c], 0)
         raise SystemExit("FAILED: ternary branch accepted")
     except ValueError:
         pass
@@ -462,7 +472,10 @@ def negative_structure_tests() -> None:
     deepest = tree
 
     tree = [tree, leaf_b]  # depth 129: consensus-invalid
-    for attempt in (lambda: compute_merkle_root(tree), lambda: compute_control_block(0, tree)):
+    for attempt in (
+        lambda: compute_merkle_root(tree, 0),
+        lambda: compute_control_block(0, tree),
+    ):
         try:
             attempt()
             raise SystemExit("FAILED: >128-deep tree accepted")
@@ -473,7 +486,10 @@ def negative_structure_tests() -> None:
     # subtree reaches depth 129: compute_merkle_root refuses this tree, so
     # compute_control_block must refuse it too.
     shallow: ScriptTree = [leaf_c, deepest]  # leaf_c at depth 1, leaf_a at depth 129
-    for attempt in (lambda: compute_merkle_root(shallow), lambda: compute_control_block(0, shallow)):
+    for attempt in (
+        lambda: compute_merkle_root(shallow, 0),
+        lambda: compute_control_block(0, shallow),
+    ):
         try:
             attempt()
             raise SystemExit("FAILED: tree with a >128-deep sibling subtree accepted")
