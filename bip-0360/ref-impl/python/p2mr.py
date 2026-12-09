@@ -5,6 +5,7 @@ Usage: python -m p2mr
 """
 
 from enum import Enum
+from pathlib import Path
 from typing import Any, Dict, List, Union
 
 import binascii
@@ -469,9 +470,10 @@ def BIP360_tests() -> None:
     """Run all BIP-360 Test Vectors."""
     print("\nRunning BIP-0360 Pay-to-Merkle-Root (P2MR) Tests...")
 
+    data_dir = Path(__file__).resolve().parents[1] / "common" / "tests" / "data"
     failed = 0
     for name in ("p2mr_construction.json", "p2mr_pqc_construction.json"):
-        with open(f"../common/tests/data/{name}", "r") as f:
+        with (data_dir / name).open(encoding="utf-8") as f:
             test_vectors = json.load(f)["test_vectors"]
 
         print(f"\n{name}")
