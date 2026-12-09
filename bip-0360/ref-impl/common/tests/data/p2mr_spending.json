@@ -1,6 +1,6 @@
 {
  "version": 1,
- "comment": "BIP 360 P2MR spend-path test vectors. Deterministic: privkeys are sha256('p2mr_spending/key/<n>'), prevout txids sha256('p2mr_spending/prevout/<n>') in internal byte order, BIP 340 signing with all-zero aux. In the first group, the tree for txinIndex 4 is p2mr_different_version_leaves from p2mr_construction.json; txinIndex 3 is a signed depth-zero CHECKSIG leaf. For inputs spent without a signature, privkey/hashType/sigMsg/sigHash are null, and annex is null unless the input carries one. The scriptTree of txinIndex 5 in the first group is 128 arrays deep, which puts this file at a JSON nesting depth of 135, past the default depth limit of some parsers (serde_json's is 128).",
+ "comment": "BIP 360 P2MR spend-path test vectors. Deterministic: privkeys are sha256('p2mr_spending/key/<n>'), prevout txids sha256('p2mr_spending/prevout/<n>') in internal byte order, BIP 340 signing with all-zero aux. In the first group, the tree for txinIndex 4 is p2mr_different_version_leaves from p2mr_construction.json; txinIndex 3 is a signed depth-zero CHECKSIG leaf. For inputs spent without a signature, privkey/hashType/sigMsg/sigHash are null, and annex is null unless the input carries one. The scriptTree of txinIndex 5 in the first group is 128 arrays deep, which puts this file at a JSON nesting depth of 135, past the default depth limit of some parsers (serde_json's is 128). Invalid cases spend input 0 of a one-input tx and give utxoSpent, except the two SIGHASH_SINGLE cases, which spend input 1 of a two-input tx and give txinIndex and utxosSpent, as the valid groups do.",
  "scriptPathSpending": [
   {
    "given": {
@@ -1673,6 +1673,48 @@
     "error": "invalid hash type"
    },
    "comment": "a 65-byte signature whose last byte is 0x00; the first 64 bytes are a valid SIGHASH_DEFAULT signature, so only the rule that 0x00 takes the 64-byte form rejects it"
+  },
+  {
+   "id": "p2mr_spend_single_without_matching_output",
+   "given": {
+    "rawTx": "020000000001023dcbe4adeac7da46f817a2736ed551cf039c1821c46096a48ed431654721f0810000000000fdffffff26b41f369a3050a49b6817e9aa203e7adfa376eb7da416351df82c1a5c84b3ed0100000000fdffffff0118ea0200000000001600149b56225c85821fe9adb5abfded9ca33475130ce10340f88dc0e42b47a9f12e0d74294a9b993eb205cd4ed196c8669117a02e7af880e29b3839b05e9c2b96a4d0722796165addc7b17c83691305787f3ab673e95769322220da9e2f49a6ccb36f2b73e424b463ee11c233994da1f38e76762ceb4b587924f2ac21c1c2e1db7e44fea793ef1b6aad64e78d7ef6cae882b5720a3e37ff7b1ad53ba278034146bc18229b0ce4cc0b0f7cf0cd2bc9cbef7a37958f51a095a95b856496e8a1138f83aeecc560492ed64b117243e70f661c5c3cd69ad6fce92105a1b6f24d7ce5032220a9746601b2c6a3b4ac2be8976f3f54ea9c6b6308c62eb72ddc643104da26c3f5ac21c1f942e6568a9e3dd96445eab8c6cee7fc087c87d9d468c780513645092d0032dc00000000",
+    "txinIndex": 1,
+    "utxosSpent": [
+     {
+      "scriptPubKey": "522086f6637557256e2690b1b29cc2cbaebc164f1e2d1b6eeb81ebae1e42f5f5b256",
+      "amountSats": 100000
+     },
+     {
+      "scriptPubKey": "522086f6637557256e2690b1b29cc2cbaebc164f1e2d1b6eeb81ebae1e42f5f5b256",
+      "amountSats": 101000
+     }
+    ]
+   },
+   "expected": {
+    "error": "invalid hash type"
+   },
+   "comment": "two inputs and one output: input 1 signs with SIGHASH_SINGLE and there is no output 1, which BIP 341 fails. The signature is over the message TaprootSignatureMsg in Bitcoin Core's test framework builds, with 32 zero bytes where sha_single_output goes, so an implementation that does the same instead of failing accepts this spend"
+  },
+  {
+   "id": "p2mr_spend_single_anyonecanpay_without_matching_output",
+   "given": {
+    "rawTx": "020000000001023dcbe4adeac7da46f817a2736ed551cf039c1821c46096a48ed431654721f0810000000000fdffffff26b41f369a3050a49b6817e9aa203e7adfa376eb7da416351df82c1a5c84b3ed0100000000fdffffff0118ea0200000000001600149b56225c85821fe9adb5abfded9ca33475130ce10340f88dc0e42b47a9f12e0d74294a9b993eb205cd4ed196c8669117a02e7af880e29b3839b05e9c2b96a4d0722796165addc7b17c83691305787f3ab673e95769322220da9e2f49a6ccb36f2b73e424b463ee11c233994da1f38e76762ceb4b587924f2ac21c1c2e1db7e44fea793ef1b6aad64e78d7ef6cae882b5720a3e37ff7b1ad53ba2780341b8752cee0bb8a57b99af28a12f0ed7b3889d9e6b16bf28cbf3565033d19c49c8b175d8895e1792bef399bd115e613a394026f67cd93beb01f4b75fadce03f473832220a9746601b2c6a3b4ac2be8976f3f54ea9c6b6308c62eb72ddc643104da26c3f5ac21c1f942e6568a9e3dd96445eab8c6cee7fc087c87d9d468c780513645092d0032dc00000000",
+    "txinIndex": 1,
+    "utxosSpent": [
+     {
+      "scriptPubKey": "522086f6637557256e2690b1b29cc2cbaebc164f1e2d1b6eeb81ebae1e42f5f5b256",
+      "amountSats": 100000
+     },
+     {
+      "scriptPubKey": "522086f6637557256e2690b1b29cc2cbaebc164f1e2d1b6eeb81ebae1e42f5f5b256",
+      "amountSats": 101000
+     }
+    ]
+   },
+   "expected": {
+    "error": "invalid hash type"
+   },
+   "comment": "the same with SIGHASH_SINGLE|ANYONECANPAY, whose message commits to input 1 alone: an implementation that checks for the missing output only without ANYONECANPAY accepts this spend"
   }
  ]
 }
