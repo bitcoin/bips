@@ -132,9 +132,9 @@ To construct a P2MR output, we follow the process outlined in [[bip-0341.mediawi
 
 <source>
 D = tagged_hash("TapLeaf", bytes([leaf_version]) + ser_script(script))
-CD = tagged_hash("TapBranch", C + D)
-CDE = tagged_hash("TapBranch", CD + E)
-ABCDE = tagged_hash("TapBranch", AB + CDE)
+CD = tagged_hash("TapBranch", min(C, D) + max(C, D)) # children are sorted lexicographically, as in BIP 341
+CDE = tagged_hash("TapBranch", min(CD, E) + max(CD, E))
+ABCDE = tagged_hash("TapBranch", min(AB, CDE) + max(AB, CDE))
 </source>
 
 A P2MR input witness provides the following:
@@ -218,7 +218,7 @@ Where:
 
 ===Script Validation===
 
-A P2MR output is a native SegWit output (see [[bip-0141.mediawiki|BIP 141]]) with version 2 and a 32-byte witness program. For the sake of comparison, we have — as much as possible — copied the language verbatim from the script validation section of [[bip-0341.mediawiki|BIP 341]].
+A P2MR output is a native SegWit output (see [[bip-0141.mediawiki|BIP 141]]) with version 2 and a 32-byte witness program. The following rules only apply when such an output is being spent. Any other outputs, including version 2 outputs with lengths other than 32 bytes, or P2SH-wrapped version 2 outputs, remain unencumbered. For the sake of comparison, we have — as much as possible — copied the language verbatim from the script validation section of [[bip-0341.mediawiki|BIP 341]].
 
 * Let ''q'' be the 32-byte array containing the witness program (the second push in the scriptPubKey) which represents the Merkle root of the script tree.
 * Fail if the witness stack does not have two or more elements.
@@ -236,7 +236,7 @@ A P2MR output is a native SegWit output (see [[bip-0141.mediawiki|BIP 141]]) wit
 **** If ''k<sub>j</sub> &ge; e<sub>j</sub>'': ''k<sub>j+1</sub> = hash<sub>TapBranch</sub>(e<sub>j</sub> || k<sub>j</sub>)''.
 ** Let ''r = k<sub>m</sub>''.
 ** If ''q &ne; r'', fail.
-** Execute the script, according to the script rules specified in BIP 342, using the witness stack elements excluding the script ''s'', the control block ''c'', and the annex ''a'' if present, as initial stack. This implies that for the future leaf versions (non-''0xC0'') the execution must succeed.
+** Execute the script, according to the applicable script rules, using the witness stack elements excluding the script ''s'', the control block ''c'', and the annex ''a'' if present, as initial stack. For leaf version ''0xc0'', the applicable script rules are those of [[bip-0342.mediawiki|BIP 342]], which apply to P2MR script path spends in the same way as they apply to Taproot script path spends, with the steps above taking the place of the BIP 341 script path validation. This implies that for the future leaf versions (non-''0xC0'') the execution must succeed.
 
 The steps above follow the script path spend logic from [[bip-0341.mediawiki|BIP 341]] with the following changes:
 
