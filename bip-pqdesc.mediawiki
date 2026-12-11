@@ -32,7 +32,7 @@ Quantum resistant output proposals define how a post quantum signature is verifi
 
 ML-DSA and SLH-DSA keys are not elliptic curve keys and have no additive public key structure, so the public child derivation of [https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki BIP 32] is not possible. A post quantum public key cannot be derived from a parent public key without the secret. All post quantum derivation is therefore hardened.
 
-A key at a hardened path is derived as follows. Let <code>seed</code> be the wallet seed, of at least 128 bits. For an algorithm with wire identifier <code>algo_id</code> and a path of indices <code>i_1 .. i_n</code>, each with <code>0 <= i_k < 2^31</code>, form
+A key at a hardened path is derived as follows. Let <code>seed</code> be the wallet seed, of at least 128 bits. For an algorithm with wire identifier <code>algo_id</code> and a path of indices <code>i_1 .. i_n</code>, with <code>1 <= n <= 255</code> and each <code>0 <= i_k < 2^31</code>, form
 
 <source>
 info    = "BIP-PQHD/v0/" || algo_id || ser32(0x80000000 | i_1) || .. || ser32(0x80000000 | i_n)
@@ -40,7 +40,7 @@ entropy = HKDF-SHA256(ikm = seed, salt = "BIP-PQHD", info = info, L = 128)
 (pk, sk) = KeyGen(algorithm, seed = entropy[0:S])
 </source>
 
-where <code>HKDF-SHA256</code> is RFC 5869 with SHA-256, <code>ser32</code> is the 4 byte big endian encoding of BIP 32, and <code>KeyGen</code> is the standardized key generation of the algorithm. The high bit is set in <code>info</code> because all post quantum derivation is hardened. An index with <code>i_k >= 2^31</code> is invalid, so one written path always maps to one key. <code>KeyGen</code> is seeded with the first <code>S</code> bytes of <code>entropy</code>, where <code>S</code> is the standardized seed length of the algorithm. <code>S = 32</code> for ML-DSA-44, the key generation seed of FIPS 204, and <code>S = 48</code> for SLH-DSA-SHA2-128s, the concatenation <code>SK.seed || SK.prf || PK.seed</code> of FIPS 205. Bytes of <code>entropy</code> beyond <code>S</code> are not part of the key. The output is fixed at <code>L = 128</code> so that a single buffer size serves both algorithms. Because HKDF output of a shorter length is a prefix of a longer one, requesting <code>L = S</code> yields the same seed. Re-deriving the same path reproduces the key exactly. The wire identifiers are <code>0x01</code> for ML-DSA-44 and <code>0x02</code> for SLH-DSA-SHA2-128s.
+where <code>HKDF-SHA256</code> is RFC 5869 with SHA-256, <code>ser32</code> is the 4 byte big endian encoding of BIP 32, and <code>KeyGen</code> is the standardized key generation of the algorithm. The high bit is set in <code>info</code> because all post quantum derivation is hardened. An index with <code>i_k >= 2^31</code> is invalid, so one written path always maps to one key. The path has at least one index and at most 255 indices. <code>KeyGen</code> is seeded with the first <code>S</code> bytes of <code>entropy</code>, where <code>S</code> is the standardized seed length of the algorithm. <code>S = 32</code> for ML-DSA-44, the key generation seed of FIPS 204, and <code>S = 48</code> for SLH-DSA-SHA2-128s, the concatenation <code>SK.seed || SK.prf || PK.seed</code> of FIPS 205. Bytes of <code>entropy</code> beyond <code>S</code> are not part of the key. The output is fixed at <code>L = 128</code> so that a single buffer size serves both algorithms. Because HKDF output of a shorter length is a prefix of a longer one, requesting <code>L = S</code> yields the same seed. Re-deriving the same path reproduces the key exactly. The wire identifiers are <code>0x01</code> for ML-DSA-44 and <code>0x02</code> for SLH-DSA-SHA2-128s.
 
 === Descriptor expressions ===
 
@@ -73,7 +73,7 @@ The following per input field types are defined. Key data and value follow the r
 
 The type numbers above are proposed and are subject to assignment in the [https://github.com/bitcoin/bips/blob/master/bip-0174/type-registry.mediawiki PSBT type registry]. They are the next per input type numbers after the current frontier at <code>0x20</code> (PSBT_IN_SP_TWEAK), so they do not collide with any registered field. These fields apply to PSBT version 0 and version 2. The key data of PSBT_IN_PQ_PUBKEY and PSBT_IN_PQ_SIG is exactly the 1 byte algorithm identifier, and PSBT_IN_PQ_LEAF_COMMIT has no key data, so an input carries at most one post quantum public key, one signature and one leaf commitment per algorithm. This matches the single quantum resistant leaf of a BIP 360 output. Leaves that hold more than one post quantum key are out of scope for this document.
 
-A creator adds PSBT_IN_PQ_PUBKEY and PSBT_IN_PQ_LEAF_COMMIT for each input that spends a post quantum leaf. A signer adds PSBT_IN_PQ_SIG. The '''signature message''' is the message defined by the spending output type. This document defines no new message. For a BIP 360 output spent through the post quantum signature opcodes, that message is <code>SHA256(domain_tag) || sighash</code>, where <code>sighash</code> is the 32 byte BIP 341 signature hash of the input with the post quantum leaf, and <code>domain_tag</code> is the fixed string of that opcode set. A finalizer checks that the HASH256 of the supplied public key equals PSBT_IN_PQ_LEAF_COMMIT, then verifies the signature over that message before building the witness.
+A creator adds PSBT_IN_PQ_PUBKEY and PSBT_IN_PQ_LEAF_COMMIT for each input that spends a post quantum leaf. A signer adds PSBT_IN_PQ_SIG. The '''signature message''' is the message defined by the spending output type. This document defines no new message. For a BIP 360 output spent through the post quantum signature opcodes, that message is <code>SHA256(domain_tag) || sighash</code>, where <code>sighash</code> is the 32 byte BIP 341 signature hash of the input with the post quantum leaf, and <code>domain_tag</code> is the fixed ASCII string <code>BIP-PQSIG/leaf/v0</code> of that opcode set proposal. The reference signs over a 32 byte stand in for the BIP 341 hash, since that hash is computed by the output type and not by this wallet layer. A finalizer checks that the HASH256 of the supplied public key equals PSBT_IN_PQ_LEAF_COMMIT, then verifies the signature over that message before building the witness.
 
 === Finalization ===
 
@@ -91,9 +91,10 @@ A reference implementation drives the reference library [https://github.com/cryp
 * derivation at a path is deterministic and reproduces the same key
 * two different paths produce different keys
 * the key depends only on the first <code>S</code> bytes of the HKDF output, so the FIPS seed mapping is exact
-* an index with <code>i >= 2^31</code> is refused
+* an index with <code>i >= 2^31</code>, an empty path and a path longer than 255 indices are refused
 * the descriptor expression carries a valid BIP 380 checksum
 * the PSBT public key and signature fields serialize inside a PSBT with its magic and global unsigned transaction and parse back exactly
+* the creator PSBT pinned in the vectors is reproduced byte for byte
 * a PSBT finalized from the fields has a committed hash that matches the public key and a signature that verifies
 * a tampered signature in the PSBT is rejected
 
@@ -117,3 +118,4 @@ The reference vectors show that a finalized input requires a public key whose HA
 
 * 2026-12-07 Initial draft. Hardened only derivation, descriptor expressions with BIP 380 checksums, PSBT field types, and a reference implementation exercising the full flow for ML-DSA-44 and SLH-DSA-SHA2-128s.
 * 2026-12-11 Specify the HKDF output to KeyGen mapping as the FIPS 204 and FIPS 205 seeds (32 and 48 bytes), define the origin fingerprint as SHA256(seed)[0:4], bound each index to 0 <= i < 2^31, define the signature message as the one set by the spending output type, state the fields apply to PSBT versions 0 and 2 and carry one key per algorithm per input, scope the <code>pqlr</code> leaf to BIP 360, and correct the descriptor backwards compatibility wording. The derived keys, descriptors and commitments are unchanged. The reference adds the matching checks.
+* 2026-12-11 Name the signature message domain tag <code>BIP-PQSIG/leaf/v0</code>, bound the path to 1 to 255 indices, and pin one creator PSBT per algorithm in the vectors. The derived keys, descriptors and commitments are unchanged.
