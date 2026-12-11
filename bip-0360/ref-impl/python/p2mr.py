@@ -81,9 +81,7 @@ def serialize_varbytes(b: bytes) -> bytes:
 # P2MR-specific Functions
 #
 def tapleaf_hash(script: bytes, tapleaf_ver: int = 0xc0) -> bytes:
-    """Hash function for tree leaves"""
-    if not script:
-        raise ValueError("tapleaf_hash: script is required")
+    """Hash function for tree leaves. An empty script is a valid leaf (BIP 341)."""
     leaf = bytes([tapleaf_ver & 0xfe]) + serialize_varbytes(script)
     return tagged_hash("TapLeaf", leaf)
 
@@ -93,8 +91,11 @@ def tapbranch_hash(left: bytes, right: bytes) -> bytes:
     return tagged_hash("TapBranch", b"".join(sorted((left, right))))
 
 
-def compute_merkle_root(tree: ScriptTree, depth: int = 0) -> bytes:
-    """Recursively compute script tree merkle root"""
+def compute_merkle_root(tree: ScriptTree, depth: int) -> bytes:
+    """Recursively compute script tree merkle root
+
+    `depth` is required so that no call site silently resets the depth
+    budget; pass 0 when hashing a whole tree from its root."""
     if isinstance(tree, dict):  # Leaf
         version = tree["leafVersion"]
         script = h2b(tree["script"])
@@ -134,13 +135,17 @@ def compute_control_block(path: int, tree: ScriptTree) -> bytes:
         raise ValueError("compute_control_block: invalid tree node")
 
     control_block = b""
+    depth = 0
 
     while isinstance(tree, list):
         if len(tree) != 2:
             raise ValueError(f"expected binary branch, got {len(tree)} children")
+        depth += 1
         sibling = tree[(path & 1) ^ 1]
         tree = tree[(path & 1)]
-        control_block = compute_merkle_root(sibling) + control_block
+        # Hash the sibling at its real depth, so that the same depth limit applies
+        # as in compute_merkle_root(tree) for the whole tree.
+        control_block = compute_merkle_root(sibling, depth) + control_block
         path >>= 1
 
     if not isinstance(tree, dict):
@@ -382,7 +387,7 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
             print("Leaf Hashes: [\n" + ",\n".join(derived_leaf_hashes) + "\n]")
 
             # test merkle root computation
-            derived_merkle_root = compute_merkle_root(v["script_tree"]).hex()
+            derived_merkle_root = compute_merkle_root(v["script_tree"], 0).hex()
             assert derived_merkle_root == v["merkle_root"], (
                 f"merkle root mismatch: "
                 f"derived={derived_merkle_root}, expected={v['merkle_root']}"
@@ -441,7 +446,7 @@ def negative_structure_tests() -> None:
 
     # A ternary branch must be refused, never reduced to its first two children.
     try:
-        compute_merkle_root([leaf_a, leaf_b, leaf_c])
+        compute_merkle_root([leaf_a, leaf_b, leaf_c], 0)
         raise SystemExit("FAILED: ternary branch accepted")
     except ValueError:
         pass
@@ -453,16 +458,34 @@ def negative_structure_tests() -> None:
     cb = compute_control_block(0, tree)  # depth 128: still valid
     if len(cb) != 1 + 32 * CONTROL_MAX_NODE_COUNT:
         raise SystemExit("FAILED: wrong control block length at maximum depth")
+    deepest = tree
 
     tree = [tree, leaf_b]  # depth 129: consensus-invalid
-    for attempt in (lambda: compute_merkle_root(tree), lambda: compute_control_block(0, tree)):
+    for attempt in (
+        lambda: compute_merkle_root(tree, 0),
+        lambda: compute_control_block(0, tree),
+    ):
         try:
             attempt()
             raise SystemExit("FAILED: >128-deep tree accepted")
         except ValueError:
             pass
 
-    print("3/3 negative structure tests passed.")
+    # The same limit applies when the leaf being spent is shallow but its sibling
+    # subtree reaches depth 129: compute_merkle_root refuses this tree, so
+    # compute_control_block must refuse it too.
+    shallow: ScriptTree = [leaf_c, deepest]  # leaf_c at depth 1, leaf_a at depth 129
+    for attempt in (
+        lambda: compute_merkle_root(shallow, 0),
+        lambda: compute_control_block(0, shallow),
+    ):
+        try:
+            attempt()
+            raise SystemExit("FAILED: tree with a >128-deep sibling subtree accepted")
+        except ValueError:
+            pass
+
+    print("4/4 negative structure tests passed.")
 
 
 def BIP360_tests() -> None:
