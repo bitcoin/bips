@@ -1,0 +1,114 @@
+<pre>
+  BIP: PQDESC
+  Layer: Applications
+  Title: Post Quantum Key Derivation, Descriptors and PSBT Fields
+  Author: Paul O'Neil <244444135+paul-o-neil@users.noreply.github.com>
+  Comments-Summary: No comments yet.
+  Comments-URI: https://github.com/bitcoin/bips/wiki/Comments:BIP-PQDESC
+  Status: Draft
+  Type: Standards Track
+  Created: 2026-12-07
+  License: BSD-3-Clause
+  Requires: 32, 174, 341, 342, 360, 380
+</pre>
+
+== Introduction ==
+
+=== Abstract ===
+
+This document defines how post quantum keys are derived from a seed, expressed in output descriptors, and carried in a Partially Signed Bitcoin Transaction (PSBT). It covers the ML-DSA (FIPS 204) and SLH-DSA (FIPS 205) keys used by quantum resistant output types such as the Pay to Merkle Root type of [https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki BIP 360]. It is a wallet layer specification. It adds no consensus rule and changes no script semantics.
+
+=== Copyright ===
+
+This document is licensed under the 3-clause BSD license.
+
+=== Motivation ===
+
+Quantum resistant output proposals define how a post quantum signature is verified on chain, but not how a wallet derives, stores, describes or collaboratively signs the keys behind those outputs. Without an agreed derivation scheme, descriptor syntax and PSBT encoding, two wallets cannot interoperate on a quantum resistant output, a watch only wallet cannot be paired with an offline signer, and backups are not portable. This document supplies that wallet layer so that the signing proposals have a usable home in real wallets.
+
+== Specification ==
+
+=== Key derivation ===
+
+ML-DSA and SLH-DSA keys are not elliptic curve keys and have no additive public key structure, so the public child derivation of [https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki BIP 32] is not possible. A post quantum public key cannot be derived from a parent public key without the secret. All post quantum derivation is therefore hardened.
+
+A key at a hardened path is derived as follows. Let <code>seed</code> be the wallet seed. For an algorithm with wire identifier <code>algo_id</code> and a path of hardened indices <code>i_1 .. i_n</code>, form
+
+<source>
+info    = "BIP-PQHD/v0/" || algo_id || ser32(0x80000000 | i_1) || .. || ser32(0x80000000 | i_n)
+entropy = HKDF-SHA256(ikm = seed, salt = "BIP-PQHD", info = info, L = 128)
+(pk, sk) = KeyGen(algorithm, entropy)
+</source>
+
+where <code>HKDF-SHA256</code> is RFC 5869 with SHA-256, <code>ser32</code> is the 4 byte big endian encoding of BIP 32, and <code>KeyGen</code> is the standardized key generation of the algorithm seeded with the 128 bytes of entropy. Re-deriving the same path reproduces the key exactly. The wire identifiers are <code>0x01</code> for ML-DSA-44 and <code>0x02</code> for SLH-DSA-SHA2-128s.
+
+=== Descriptor expressions ===
+
+Two key expressions are defined, each carrying optional key origin information as in [https://github.com/bitcoin/bips/blob/master/bip-0380.mediawiki BIP 380].
+
+* <code>mldsa(KEY)</code> an ML-DSA-44 key
+* <code>slhdsa(KEY)</code> an SLH-DSA-SHA2-128s key
+
+<code>KEY</code> is either a raw hex public key, or an origin annotated reference <code>[fingerprint/pathh]hexpubkey</code>. Because there is no public derivation, a post quantum key expression always resolves to a single fixed public key, never to a ranged <code>/*</code> wildcard. Ranged derivation is possible only in a private descriptor held by the signer.
+
+A leaf wrapper <code>pqlr(EXPR)</code> places a post quantum key expression in the quantum resistant leaf of a BIP 360 Pay to Merkle Root output. Descriptors are checksummed with the BIP 380 algorithm. Example, with the checksum computed over the body:
+
+<source>
+pqlr(mldsa([72cd6e84/360h/0h/0h]1405762d..))#<8 char checksum>
+</source>
+
+=== PSBT fields ===
+
+The following per input field types are defined. Key data and value follow the record format of [https://github.com/bitcoin/bips/blob/master/bip-0174.mediawiki BIP 174].
+
+{| class="wikitable"
+! Name !! Type !! Key data !! Value
+|-
+| PSBT_IN_PQ_PUBKEY || 0x21 || 1 byte algorithm id || the post quantum public key
+|-
+| PSBT_IN_PQ_SIG || 0x22 || 1 byte algorithm id || the post quantum signature
+|-
+| PSBT_IN_PQ_LEAF_COMMIT || 0x23 || none || HASH256 of the committed public key
+|}
+
+The type numbers above are proposed and are subject to assignment in the [https://github.com/bitcoin/bips/blob/master/bip-0174/type-registry.mediawiki PSBT type registry]. They are the next per input type numbers after the current frontier at <code>0x20</code>, so they do not collide with any registered field. A creator adds PSBT_IN_PQ_PUBKEY and PSBT_IN_PQ_LEAF_COMMIT for each input that spends a post quantum leaf. A signer adds PSBT_IN_PQ_SIG. A finalizer checks that the HASH256 of the supplied public key equals PSBT_IN_PQ_LEAF_COMMIT, then verifies the signature over the input signature message before building the witness.
+
+=== Finalization ===
+
+For an input carrying these fields, the finalizer:
+
+# reads the public key, the committed hash and the signature,
+# fails the input if HASH256 of the public key does not equal the committed hash,
+# verifies the signature over the signature message for the spend under the algorithm of the field,
+# on success assembles the witness as the spend path of the output type requires.
+
+== Test Vectors and Reference Code ==
+
+A reference implementation drives the reference library [https://github.com/cryptoquick/libbitcoinpqc libbitcoinpqc] through its public API and exercises the full wallet flow for both ML-DSA-44 and SLH-DSA-SHA2-128s. It fails closed with a non zero exit code on any mismatch. The reference run confirms, for both algorithms:
+
+* derivation at a path is deterministic and reproduces the same key
+* two different paths produce different keys
+* the descriptor expression carries a valid BIP 380 checksum
+* the PSBT public key and signature fields serialize and parse back exactly
+* a PSBT finalized from the fields has a committed hash that matches the public key and a signature that verifies
+* a tampered signature in the PSBT is rejected
+
+== Rationale ==
+
+'''Why hardened only derivation.''' There is no post quantum analogue of BIP 32 public derivation, so exposing a parent public key cannot yield child public keys. Making every step hardened is the honest and safe consequence, and it is stated here so wallet authors do not attempt a public derivation that cannot exist.
+
+'''Why a wallet layer BIP separate from the signing proposal.''' Derivation, descriptors and PSBT are the wallet concerns and have their own established BIP lines. Keeping them separate lets the consensus proposals move independently and lets this specification serve every quantum resistant output type rather than one.
+
+'''Why commit to the public key hash in PSBT.''' Large ML-DSA public keys are committed by hash in the leaf script of BIP 360. Carrying the committed hash in the PSBT lets a finalizer bind the revealed public key to the output without trusting the signer.
+
+== Backwards Compatibility ==
+
+This document adds new descriptor expressions and new PSBT field types. Wallets that do not understand them ignore them as unknown, per BIP 174 and BIP 380. No existing descriptor, PSBT or derivation behaviour changes.
+
+== Security ==
+
+The reference vectors show that a finalized input requires a public key whose HASH256 matches the output commitment and a signature valid under the correct algorithm, and that altering either is rejected. Because derivation is hardened only, a leaked public key never exposes sibling or child keys. HKDF domain separation by algorithm identifier and path prevents the same entropy from being reused across algorithms or positions.
+
+== Changelog ==
+
+* 2026-12-07 Initial draft. Hardened only derivation, descriptor expressions with BIP 380 checksums, PSBT field types, and a reference implementation exercising the full flow for ML-DSA-44 and SLH-DSA-SHA2-128s.
