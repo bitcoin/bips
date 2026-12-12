@@ -7,7 +7,7 @@
   Type: Specification
   Assigned: ?
   License: BSD-2-Clause
-  Version: 0.3.0
+  Version: 0.4.0
   Requires: 141, 341, 342, 350
 ```
 
@@ -15,7 +15,7 @@
 
 This document specifies Schnorr signatures on a 512-bit elliptic curve, nicknamed **The Big Beautiful Curve**, and one new output type that uses them: SegWit version 3 with a 32-byte script hash.
 
-The curve is `y² = x³ + 7` over the integers modulo `p = 2^512 − 314258493`. It is the 512-bit candidate published as Finney-512 in Olaoluwa Osuntokun's [`finneycurves`](https://github.com/Roasbeef/finneycurves) repository.[^finney512] That curve is a candidate, not a finalized standard, and this draft is intended as a starting point for a low-surface-area, curve-upgrade-only addition. Scripts in the new output type run under the Tapscript rules of BIP 342, so timelocks, hashlocks, and multisignature policies work as they do today, with 64-byte keys on the new curve in place of secp256k1 keys.
+The curve is `y² = x³ + 7` over the integers modulo `p = 2^512 − 314258493`. It is the 512-bit candidate published as Finney-512 in Olaoluwa Osuntokun's [`finneycurves`](https://github.com/Roasbeef/finneycurves) repository.[^finney512] That curve is a candidate, not a finalized standard. This draft separates two milestones: a reviewed consensus specification that can be negotiated now, and activation readiness that requires outside cryptographic review, a consensus implementation, and further benchmarks. Scripts in the new output type run under the Tapscript rules of BIP 342, so timelocks, hashlocks, and multisignature policies work as they do today, with 64-byte keys on the new curve in place of secp256k1 keys.
 
 ## Copyright
 
@@ -27,9 +27,18 @@ Bitcoin signatures use secp256k1. The best published attacks on its discrete log
 
 In early December 2026, speculation circulated that an unpublished classical attack on elliptic-curve discrete logarithms reduces an N-bit curve from N/2 bits of security to N/3 bits, which would leave 256-bit curves like secp256k1 at about 85 bits (`256 / 3`). John D. Cook summarized that speculation and its implications for 256- and 384-bit curves, noting Justin Drake's concurrent warning to large holders.[^cook] No algorithm or proof has been published, and a public review of candidate attack methods found none that reaches that complexity.[^olejnik]
 
-This proposal does not claim the attack exists. It is a starting point for a minimal, low-surface-area curve upgrade—giving users who want to hedge against the 85-bit concern a way to move coins to a larger curve without changing anything for users who stay on secp256k1.
+An unpublished rumor is enough reason to design a migration path. It is not enough reason to activate one. The stronger case for this work is that Bitcoin should have a reviewed, implemented, classical-only upgrade ready before a material breakthrough is published—separately from post-quantum proposals.
 
-If an attack's cost scales with the curve's size the way the cube-root guess does, a 512-bit curve keeps about 170 bits of security, well above secp256k1's original 128-bit target. Under the square-root estimate it keeps about 256 bits.
+Approximate remaining security if discrete-log cost scales as `N/k` rather than `N/2`:
+
+| Assumed cost | secp256k1 | Finney-384 | Finney-512 |
+|---|---:|---:|---:|
+| `N/2` (today's generic bound) | 128 | 192 | 256 |
+| `N/3` (rumored) | 85 | 128 | 171 |
+| `N/4` | 64 | 96 | 128 |
+| `N/5` | 51 | 77 | 102 |
+
+Under the rumored `N/3` model, Finney-384 only restores the old 128-bit target with no margin. Under a further `N/4` worsening, Finney-384 falls to 96 bits while Finney-512 still meets 128. That margin is the main reason this draft prefers 512 bits over 384, despite higher verification cost.
 
 The proposal changes only the curve. Hash functions, the script language, and the signature-digest rules are reused from existing deployed BIPs. Quantum computers are out of scope; this curve gives no protection against them, and defenses against them belong in separate proposals.
 
@@ -151,7 +160,7 @@ These rules apply when an input spends a native version 3 output with a 32-byte 
 * `key_version` (1 byte): `0x00`.
 * `codesep_pos` (4 bytes, little-endian): the position of the last executed `OP_CODESEPARATOR`, or `0xffffffff` if none was executed.
 
-**Signature budget.** BIP 342's validation budget applies with one number changed. The budget starts at the serialized size of the input's witness plus 190, and each signature check with a non-empty signature subtracts 190 instead of 50. The script fails if the budget goes below zero.
+**Signature budget.** BIP 342's validation budget applies with one number changed. The budget starts at the serialized size of the input's witness plus 50, as in BIP 342. Each signature check with a non-empty signature subtracts 190 instead of 50. The script fails if the budget goes below zero.
 
 ## Rationale
 
@@ -172,15 +181,17 @@ The project's README says its main curve has had no outside review, and the 512-
 
 ### Why 512 bits and not 384
 
-The same project's main curve is Finney-384. A 512-bit verification costs 1.8 to 2.0 times as much as a 384-bit one in the project's benchmarks, and the 384-bit arithmetic code has machine-checked proofs; the 512-bit code does not. Under the cube-root guess, though, a 384-bit curve keeps exactly 128 bits, the target secp256k1 was meant to meet, with no margin. 512 bits keeps about 170. This proposal pays the higher verification cost for that margin.
+The same project's main curve is Finney-384. A 512-bit verification costs 1.8 to 2.0 times as much as a 384-bit one in the project's same-curve benchmarks, and the 384-bit arithmetic code has machine-checked proofs; the 512-bit code does not.
 
-This curve has the same structure as secp256k1: the same equation and the same kind of endomorphism. It hedges against an attack whose cost grows with the size of the curve. It does not hedge against an attack on that structure itself.
+Under the rumored `N/3` model, Finney-384 restores exactly 128 bits with no margin. Under an `N/4` model, it falls to 96 bits while Finney-512 still holds 128. The permanent blockspace premium of 512 over 384 under this construction is only about 12 vBytes per single-key input (361 WU versus about 313 WU). This draft pays the higher verification cost for that security margin. Designing a consensus curve exclusively around today's rumor would be shortsighted; the `N/4` row is why 512 bits is preferred even if the published claim stays at `N/3`.
+
+This curve has the same structure as secp256k1: the same equation and the same kind of endomorphism. It hedges against an attack whose cost grows with the size of the curve. It does not hedge against an attack on that structure itself. Outside review matters more for that reason.
 
 ### Why a new witness version
 
-A 64-byte key could be added to Taproot scripts as a new key type, but every Taproot output also has a key path through a secp256k1 key, and an attacker who can break secp256k1 can spend through that key path. A new witness version keeps secp256k1 out of the output entirely.
+A 64-byte key could be added to Taproot scripts as a new key type, but every Taproot output also has a key path through a secp256k1 key. Even a NUMS internal key becomes spendable if someone can solve its discrete logarithm. A new witness version keeps secp256k1 out of the output entirely.
 
-BIP 360 (Pay-to-Merkle-Root, draft, SegWit version 2) removes the key path. This proposal could instead be a new key type inside BIP 360 outputs. It doesn't, so it can be judged on its own and doesn't depend on activation of a proposal with a different motivation. It uses version 3 so that version 2 stays free for BIP 360.
+BIP 360 (Pay-to-Merkle-Root, draft, SegWit version 2) already removes the key path. Putting Finney keys inside BIP 360 would duplicate almost none of the weight savings of this proposal: a single-key spend is about 361 WU here versus roughly the same with a BIP 360 leaf. BIP 360 also gives MAST; this draft does not. The case for a separate version 3 is governance and deployment risk—classical-only review and activation without coupling to BIP 360's quantum-motivated design—not a meaningful efficiency win. This draft stays independent for that reason and remains open to converging on BIP 360 later if that is the cleaner deployment path. Version 3 leaves version 2 free for BIP 360 in the meantime.
 
 ### Why one output type
 
@@ -192,21 +203,24 @@ Storing a hash rather than the key is required anyway: a witness program can be 
 
 The concern behind this proposal is the curve, not the hash functions. The witness program, the `SigMsg` sub-hashes, and the final digest are SHA-256, as in Taproot. The signed digest is 32 bytes, as in Taproot. The reference code matches the BIP 341 test vectors for `SigMsg` and the final digest.
 
+That does not make the whole construction "256-bit secure" in every sense. Under conventional assumptions the curve aims at 256-bit discrete-log security; SHA-256 still offers 128-bit collision resistance and 256-bit preimage resistance. The goal of this proposal is to restore at least Bitcoin's historical 128-bit classical target under weaker discrete-log assumptions, not to advertise uniform 256-bit security across every component.
+
 SHA-512 appears only inside the signature scheme. The nonce and challenge must be as wide as a 512-bit scalar.
 
 All tags begin with `Finney512/` so these hashes can't be confused with BIP 340 or BIP 341 hashes. The prefix names the curve rather than the BIP so that it survives any change to the BIP's title.
 
 ### Cost
 
-Spending a single-key output takes 197 witness bytes, which is 361 weight units for the whole input. A Taproot key-path spend takes 230 weight units, and P2WPKH takes 272.
+Spending a single-key output takes 197 witness bytes, which is 361 weight units for the whole input. The same construction with 48-byte Finney-384 keys and 96-byte signatures would be about 149 witness bytes / 313 weight units. Taproot key-path spends are 230 weight units; P2WPKH is 272.
 
-| Input | Witness bytes | Input weight | Relative to Taproot |
+| Input | Witness bytes | Input weight | vBytes |
 |---|---:|---:|---:|
-| Taproot key path | 66 | 230 | 1.00 |
-| P2WPKH | 108 | 272 | 1.18 |
-| This proposal, one key | 197 | 361 | 1.57 |
+| Taproot key path | 66 | 230 | 57.5 |
+| P2WPKH | 108 | 272 | 68.0 |
+| Finney-384, one key (estimated) | 149 | 313 | 78.25 |
+| Finney-512, one key | 197 | 361 | 90.25 |
 
-Same-machine benchmarks on an AMD Ryzen 9 7945HX (Linux x86_64) comparing `libsecp256k1` (C with x86_64 assembly, GCC 15.2 `-O2`) against `finneycurves` (pure Go 1.24.5, no assembly):
+Same-machine measurements on an AMD Ryzen 9 7945HX (Linux x86_64) comparing `libsecp256k1` (C with x86_64 assembly, GCC 15.2 `-O2`) against `finneycurves` (pure Go 1.24.5, no assembly):
 
 | Curve / Implementation | Sign | Parse key | Verify (pre-parsed) | Total verify | vs `libsecp256k1` |
 |---|---:|---:|---:|---:|---:|
@@ -214,13 +228,21 @@ Same-machine benchmarks on an AMD Ryzen 9 7945HX (Linux x86_64) comparing `libse
 | `Finney-384` (`finneycurves`, pure Go) | 48.5 µs | 6.5 µs | 77.9 µs | 84.4 µs | 3.1× |
 | `Finney-512` (`finneycurves`, pure Go) | 89.8 µs | 13.5 µs | 143.7 µs | 157.2 µs | 5.8× |
 
-`libsecp256k1`'s `schnorrsig_verify` benchmark includes `xonly_pubkey_parse`, so the apples-to-apples total for `finneycurves` is `ParsePublicKey + SchnorrVerify`. Because the `finneycurves` numbers are pure Go without assembly, 5.8× is a conservative upper bound; a C/assembly implementation is expected to narrow the gap.
+`libsecp256k1`'s `schnorrsig_verify` benchmark includes `xonly_pubkey_parse`, so the apples-to-apples total for `finneycurves` is `ParsePublicKey + SchnorrVerify`. These are implementation-specific measurements for pure Go on one x86_64 desktop CPU. They are not a claim about C/assembly performance, ARM, or low-end hardware. A consensus-quality implementation must be benchmarked on those platforms before activation.
 
-BIP 342 charges 50 budget units per signature check, capping a 4,000,000-weight block at ~80,000 checks (~2.15 s single-threaded at 26.9 µs). This proposal charges 190 budget units per signature check. Each distinct key and signature in a script adds at least 194 witness bytes (65-byte key push + 129-byte signature push), so ordinary single-key and multisig scripts never exhaust the budget, while scripts that reuse keys or signatures are capped at ~21,050 checks per block (~3.31 s single-threaded in pure Go).
+BIP 342 starts the budget at witness size plus 50 and charges 50 per non-empty signature check. This proposal keeps the plus-50 allowance and charges 190 per check. Keeping the allowance at 50 matters: raising it to 190 would give each input nearly a free check and would break a simple `4,000,000 / 190` block bound as input count grows. With plus 50 and a cost of 190, a single-key spend (197 witness bytes) still has enough budget for its one check, and the worst-case number of checks in a full block is about 21,050. At the pure-Go 157.2 µs figure above, that is about 3.31 s single-threaded, versus about 2.15 s for BIP 342's ~80,000 secp256k1 checks at 26.9 µs. Whether that gap is acceptable depends on optimized implementations and broader hardware, not on this one Go benchmark.
 
 ### Lightning
 
-Scripts get `OP_CHECKLOCKTIMEVERIFY`, `OP_CHECKSEQUENCEVERIFY`, and hashlocks, so Lightning's commitment and HTLC outputs can be built from them. The current Lightning scripts can't be used unchanged: they use `OP_CHECKMULTISIG`, which Tapscript removed, and would need to be rewritten with `OP_CHECKSIGADD`, as Taproot channels already did. No MuSig2 key aggregation is defined for this curve, so a two-party output reveals two keys and two signatures when spent, roughly 390 witness bytes.
+Post-quantum and public-key-concealment designs often focus on dormant UTXOs whose keys never appear on chain. Lightning has a different problem: the counterparty already knows the channel's public keys. Hiding those keys from the blockchain does not protect against a counterparty who can solve discrete logarithms. Channels need actual signature security for their lifetime.
+
+A larger secp256k1-family curve preserves the algebraic properties Lightning and related protocols rely on: adaptor signatures, PTLCs, MuSig-style key aggregation, threshold signing, revocation-key derivation, and commitment-transaction semantics. Many post-quantum signature schemes would need substantially different constructions to recover those capabilities. Preserving Bitcoin's off-chain ECC toolkit is a major reason to keep this upgrade classical and curve-shaped.
+
+Scripts still get `OP_CHECKLOCKTIMEVERIFY`, `OP_CHECKSEQUENCEVERIFY`, and hashlocks under BIP 342. Current Lightning scripts can't be used unchanged: they use `OP_CHECKMULTISIG`, which Tapscript removed, and would need to be rewritten with `OP_CHECKSIGADD`, as Taproot channels already did. No MuSig2 definition, key-derivation standard, or channel-negotiation rules are included here. Migration still needs substantial Lightning protocol work.
+
+### Specification readiness vs activation readiness
+
+This draft can be reviewed as a consensus specification now: output type, signature scheme, digest reuse, script rules, and validation budget. Activation is a separate milestone. Activation should wait for outside cryptographic review of the curve parameters, a consensus implementation with tests, and validation-cost measurements on the hardware that actually verifies blocks.
 
 ### Out of scope
 
@@ -245,6 +267,7 @@ The curve parameters are taken from Olaoluwa Osuntokun's [`Roasbeef/finneycurves
 
 ## Changelog
 
+* 0.4.0 (2026-12-11): Fixed the signature budget to keep BIP 342's plus-50 allowance while charging 190 per check. Added the `N/k` security table and the `N/4` case for preferring 512 over 384. Expanded Lightning rationale around counterparty-exposed keys. Clarified SHA-256 security levels, BIP 360 tradeoffs, benchmark scope, and specification-versus-activation readiness.
 * 0.3.0 (2026-12-11): Reduced the outputs to one 32-byte script-hash type. Reused BIP 341's signature digest and SHA-256 hashes, keeping SHA-512 only inside the signature scheme. Renamed the tags to `Finney512/`. Rejected secp256k1 key lengths in scripts. Set the signature budget charge at 190 based on same-machine benchmarks against `libsecp256k1`. Added invalid-signature vectors. Cited John D. Cook and `Roasbeef/finneycurves` directly.
 * 0.2.0 (2026-12-11): Added script outputs, a signature budget, and batch verification.
 * 0.1.0 (2026-12-11): Initial draft.
