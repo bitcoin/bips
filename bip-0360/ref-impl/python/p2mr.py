@@ -765,6 +765,11 @@ def check_valid_spend(group: Dict[str, Any], inp: Dict[str, Any]) -> None:
     )
     witness = tx["witnesses"][in_pos]
     annex = witness[-1] if len(witness) >= 3 and witness[-1][:1] == b"\x50" else None
+    stack = witness[:-1] if annex is not None else witness
+    check(
+        stack[-2:] == [h2b(collect_leaves(tree)[k]["script"]), control_block],
+        "witness script and control block are not those of leafId",
+    )
     check(
         (annex.hex() if annex else None) == given["annex"],
         "annex differs from the one in the witness",
