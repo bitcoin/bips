@@ -7,7 +7,7 @@
   Type: Specification
   Assigned: ?
   License: BSD-2-Clause
-  Version: 0.4.0
+  Version: 0.4.1
   Requires: 141, 341, 342, 350
 ```
 
@@ -240,6 +240,12 @@ A larger secp256k1-family curve preserves the algebraic properties Lightning and
 
 Scripts still get `OP_CHECKLOCKTIMEVERIFY`, `OP_CHECKSEQUENCEVERIFY`, and hashlocks under BIP 342. Current Lightning scripts can't be used unchanged: they use `OP_CHECKMULTISIG`, which Tapscript removed, and would need to be rewritten with `OP_CHECKSIGADD`, as Taproot channels already did. No MuSig2 definition, key-derivation standard, or channel-negotiation rules are included here. Migration still needs substantial Lightning protocol work.
 
+### Signing devices and hardware support
+
+Consumer Bitcoin hardware wallets typically use a secure element for PIN and seed protection and sign in firmware on the main processor. Because this curve shares secp256k1's equation and BIP 340's structure, those devices can add support with a firmware update.
+
+Fixed-curve secure elements that sign on-chip, enterprise HSMs, and cloud KMS cannot sign natively without vendor firmware or new silicon. A proposal cannot get minimal SegWit/BIP 340 implementation surface, verifiable curve parameters, and immediate enterprise HSM support at the same time. This draft prioritizes a minimal, auditable consensus change and transparent parameters over near-term compatibility with fixed-curve enterprise hardware.
+
 ### Specification readiness vs activation readiness
 
 This draft can be reviewed as a consensus specification now: output type, signature scheme, digest reuse, script rules, and validation budget. Activation is a separate milestone. Activation should wait for outside cryptographic review of the curve parameters, a consensus implementation with tests, and validation-cost measurements on the hardware that actually verifies blocks.
@@ -267,6 +273,7 @@ The curve parameters are taken from Olaoluwa Osuntokun's [`Roasbeef/finneycurves
 
 ## Changelog
 
+* 0.4.1 (2026-12-13): Added signing-device and enterprise hardware support tradeoffs to Rationale.
 * 0.4.0 (2026-12-11): Fixed the signature budget to keep BIP 342's plus-50 allowance while charging 190 per check. Added the `N/k` security table and the `N/4` case for preferring 512 over 384. Expanded Lightning rationale around counterparty-exposed keys. Clarified SHA-256 security levels, BIP 360 tradeoffs, benchmark scope, and specification-versus-activation readiness.
 * 0.3.0 (2026-12-11): Reduced the outputs to one 32-byte script-hash type. Reused BIP 341's signature digest and SHA-256 hashes, keeping SHA-512 only inside the signature scheme. Renamed the tags to `Finney512/`. Rejected secp256k1 key lengths in scripts. Set the signature budget charge at 190 based on same-machine benchmarks against `libsecp256k1`. Added invalid-signature vectors. Cited John D. Cook and `Roasbeef/finneycurves` directly.
 * 0.2.0 (2026-12-11): Added script outputs, a signature budget, and batch verification.
