@@ -178,9 +178,10 @@ When there is no authenticated record of exhaustion, the signer uses the highest
 
 **The easiest way for a wallet to avoid state reuse is to avoid address reuse.**
 
-If a consumer wallet only receives one UTXO per address and uses a unique SHRINCS key per address, then state reuse is only possible in rare edgecases when double-signing the same transaction, or replacing an unconfirmed transaction using RBF.
-Once that UTXO is spent and confirmed, if no other UTXOs are ever received, the wallet has no more reason to use the stateful path on that key.
-Even if state is reused (e.g. by tricking the wallet to sign a different invalid transaction spending the same UTXO), this will have no meaningful economic consequence to the user.
+If a consumer wallet only receives one UTXO per address and uses a unique SHRINCS key per address, then state reuse is only possible when double-signing the same transaction, or replacing an unconfirmed transaction using RBF.
+Once that UTXO is spent and confirmed, if no other UTXOs are ever received on that address, the wallet may never need to use that SHRINCS key pair again.
+This lowers the risk of state reuse happening in the first place, because the number of times a wallet ever signs with a given key pair remains low.
+If state is reused for a key pair which holds and receives no UTXOs, this likely has no meaningful economic consequence to the user.
 
 This also has a benefit for wallet performance. If a wallet can safely assume an address will only be used a few times, the program can get away with much shallower FXMSS trees, and can store much smaller state counters too.
 For example, if a wallet imposes an artificial limit of 4 stateful signatures per keypair, it only needs to generate 4 WOTS+C leaves per key, and only needs to store 2 bits of state per key.
