@@ -1,0 +1,138 @@
+<pre>
+  BIP: ?
+  Layer: Applications
+  Title: Post-Quantum Migration Safety Envelope
+  Author: EslaM-X <REPLACE-WITH-REAL-EMAIL-BEFORE-SUBMISSION>
+  Discussions-To: https://groups.google.com/g/bitcoindev
+  Comments-Summary: No comments yet.
+  Status: Draft
+  Type: Informational
+  Created: 2026-12-15
+  License: BSD-2-Clause
+</pre>
+
+==Abstract==
+
+This document specifies MSE-1, an algorithm-agnostic validation envelope for
+migrating Bitcoin UTXOs from elliptic-curve authorization to post-quantum
+authorization, together with a canonical off-chain evidence record (QMR) and
+a lifecycle state machine. MSE-1 is a wallet/audit-layer standard: it requests
+no consensus change, selects no signature algorithm or output type, and takes
+no position on legacy-sunset policy (BIP 361, Hourglass). It defines named,
+fail-closed checks — ownership authorization, destination binding, policy
+monotonicity, hybrid completeness, a version-pinned algorithm registry, a
+stateful-signer interlock, replay/context binding including chain genesis,
+amount sanity, and a no-secret-leakage rule — with a reference implementation
+and adversarial conformance tests.
+
+==Copyright==
+
+This BIP is licensed under the BSD-2-Clause license.
+
+==Specification==
+
+===Migration Safety Envelope===
+
+Let U_s be the source UTXO, U_d the destination UTXO, A_s the source
+authorization, A_d the destination authorization policy, P the required
+protection policy, and ctx the chain context (network, genesis hash, height).
+A migration is MSE-1 valid iff MSE(U_s, U_d, A_s, A_d, P, ctx) = 1, i.e. all
+checks below pass; otherwise the named error code MUST be reported.
+
+# Ownership authorization (MSE-ERR-OWN-01): A_s validly authorizes spending
+  U_s under the rules in force for U_s.
+# Destination binding (MSE-ERR-BIND-01): the destination covered by A_s
+  (scriptPubKey, amount, policy, algorithm) equals the owner-confirmed
+  commitment SHA256("QMDEST1" || len(spk) || spk || amount || policy || algo).
+# Policy monotonicity (MSE-ERR-POL-01): policy transitions follow the lattice
+  CLASSICAL_ONLY -> {CLASSICAL_ONLY, HYBRID_AND, PQ_ONLY};
+  HYBRID_AND -> {HYBRID_AND, PQ_ONLY}; PQ_ONLY -> {PQ_ONLY}. Any downgrade
+  toward classical-only authorization is forbidden.
+# Hybrid completeness (MSE-ERR-POL-02): HYBRID_AND requires
+  ClassicalValid AND PQValid.
+# Algorithm registry (MSE-ERR-ALG-01/02): algo_id must appear in a reviewed,
+  version-pinned registry at or above its minimum version; unknown values
+  MUST be rejected (fail closed).
+# Stateful-signer interlock (MSE-ERR-STF-01/02/03): for stateful schemes,
+  counter strictly greater than the durable high-water mark, within budget,
+  and a restored device MUST use the stateless fallback path only.
+# Replay/context (MSE-ERR-RPL-01/02/03): intent identifiers are single-use,
+  intents expire, and evidence must bind the genesis hash of the chain
+  being audited.
+# Amounts (MSE-ERR-AMT-01): 0 < amount(U_d) + fee <= amount(U_s)
+  (generalised by summation for multiple inputs).
+# No secret leakage (MSE-ERR-LEAK-01): evidence must contain no seed,
+  mnemonic, private-key, xpriv, or entropy material. Publishing secrets
+  on-chain is never an MSE-1 migration mechanism.
+
+===Quantum Migration Receipt (QMR)===
+
+QMRHash = SHA256("QMR1" || CanonicalEncode(E)), where CanonicalEncode applies
+fixed-order TLV encoding (1-byte field id, u16be length, value) to: version,
+genesis_hash, source_txid, source_vout, destination_commitment, policy_id,
+algo_id, algo_version, txid, block_height. A QMR hash is not a signature and
+does not by itself prove ownership. In this version QMRs are optional and
+off-chain; verdicts by auditors are separate attestations over QMRHash.
+
+===Lifecycle===
+
+DISCOVERED -> PREPARED -> AUTHORIZED -> BROADCAST -> CONFIRMED -> VERIFIED ->
+RECONCILED, with REJECTED (invalid), UNKNOWN (unobservable outcome), and
+CONFLICTED (competing spend) as first-class states. BROADCAST does not imply
+CONFIRMED, and CONFIRMED does not imply VERIFIED. Source keys MUST NOT be
+retired and migrations MUST NOT be reported complete before RECONCILED.
+
+==Motivation==
+
+Post-quantum signature proposals (e.g. SHRINCS/OP_CHECKSHRINCS research,
+drafts targeted for January 2027) address future spend authorization. They do
+not standardise how the ownership-preserving migration transaction itself is
+validated, how stateful signers are protected against counter rollback during
+migration, how migration evidence is kept replay-proof across networks, or
+how wallets must represent uncertain outcomes. Those gaps are exploitable
+today by malicious coordinators and tomorrow amplified by stateful PQ signing
+at migration scale, independent of which algorithm or legacy policy is chosen.
+
+==Rationale==
+
+Related work: BIP 360 (P2MR output, long-exposure resistance, no PQ
+signatures); BIP 361 (legacy sunset and rescue direction); Hourglass
+(P2PK spend throttling); Blockstream SHRINCS/SHRIMPS (stateful hash-based
+signatures); BitMEX Research commit/reveal and ZK-seed rescue proposals
+(post-freeze rescue; seed publication is rejected here for migration);
+PACTs (timestamped address-control commitments). MSE-1 deliberately requests
+no consensus change so it can be adopted by wallets, exchanges, and auditors
+under any of the above outcomes. Hash-only evidence (SHA-256, already trusted
+by Bitcoin) avoids new cryptographic assumptions at this layer.
+
+==Backward compatibility==
+
+Fully backward compatible. No consensus, relay, or wallet-format change is
+required to evaluate MSE-1; non-upgraded software is unaffected. Future
+consensus PQ output types, if adopted, plug into the algorithm registry and
+policy lattice without changing the envelope.
+
+==Reference implementation==
+
+Independent Python reference validator, adversarial test suite (23 tests),
+deterministic test vectors, and a BFS model-checker for the lifecycle are
+published with Q-Migrate v0.2 (migration-safety research repository, MIT
+licensed code). The reference signatures are simulation stand-ins; production
+implementations must use the eventually standardised PQ verification rules.
+
+==Security considerations==
+
+MSE-1 fails closed and reports UNKNOWN rather than guessing. It does not
+protect already-compromised keys, malware-controlled devices, publicly
+revealed short-exposure spends once a CRQC exists, or UTXOs lacking valid
+spend authorization. Inactivity of a UTXO must never be treated as loss of
+ownership. See the Q-Migrate threat model and limitations documents.
+
+==Test cases==
+
+See the reference implementation's adversarial suite: valid PQ and hybrid
+migrations pass; destination substitution, policy downgrade, incomplete
+hybrid authorization, unknown/old algorithms, intent and cross-network
+replay, expiry, stateful counter rollback, budget exhaustion,
+restored-device compact-path use, secret-bearing evidence, and over-amount
+destinations are rejected with the error codes above.
