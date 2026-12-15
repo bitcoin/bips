@@ -3008,6 +3008,7 @@ Implementors must take care to avoid many dangerous state management practices w
 
 Implementations MUST ensure that a state counter is not modified, accidentally or maliciously, other than by the updates specified in this section.
 Signers are highly encouraged to store state counters only in durable, persistent, rollback-resistant storage.
+If incrementing and persisting the state counter fails for any reason, the signer must abort signing or switch to the stateless path.
 
 If correct state is not available for any reason, such as when restoring from a static backup, then a SHRINCS implementation MUST refuse to sign with the stateful path, and utilize only the stateless signing path.
 
