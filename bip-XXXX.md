@@ -84,7 +84,7 @@ Public key and signature sizes are summarized below:
 | Item | Size (min - max) |
 |:--|:--|
 | Public key | 48 bytes |
-| Stateful signature | <!-- CONST START SHRINCS_SF_SIGNATURE_SIZE_MIN -->548<!-- CONST END SHRINCS_SF_SIGNATURE_SIZE_MIN --> - <!-- CONST START SHRINCS_SF_SIGNATURE_SIZE_MAX -->4619<!-- CONST END SHRINCS_SF_SIGNATURE_SIZE_MAX --> bytes |
+| Stateful signature | <!-- CONST START SHRINCS_SF_SIGNATURE_SIZE_MIN -->548<!-- CONST END SHRINCS_SF_SIGNATURE_SIZE_MIN --> - <!-- CONST START SHRINCS_SF_SIGNATURE_SIZE_MAX -->4615<!-- CONST END SHRINCS_SF_SIGNATURE_SIZE_MAX --> bytes |
 | Stateless signature | <!-- CONST START SHRINCS_SL_SIGNATURE_SIZE -->5777<!-- CONST END SHRINCS_SL_SIGNATURE_SIZE --> bytes |
 
 ### Relation to SLH-DSA
@@ -349,13 +349,15 @@ Meanwhile, the FXMSS verifier is left open to accept signatures from unorthodox 
 ### Does FXMSS have a big enough signature budget?
 
 FXMSS admits trees of depth at most <!-- CONST START FXMSS_HEIGHT -->255<!-- CONST END FXMSS_HEIGHT -->.
-FXMSS node indices are at most <!-- CONST START FXMSS_INDEX_BITS -->64<!-- CONST END FXMSS_INDEX_BITS --> bits wide, so BXMSS trees are limited to depth <!-- CONST START BXMSS_MAX_DEPTH -->64<!-- CONST END BXMSS_MAX_DEPTH -->.
-A BXMSS tree at that depth contains 2<sup><!-- CONST START BXMSS_MAX_DEPTH -->64<!-- CONST END BXMSS_MAX_DEPTH --></sup> WOTS+C leaves.
+FXMSS node indices are at most <!-- CONST START FXMSS_INDEX_BITS -->32<!-- CONST END FXMSS_INDEX_BITS --> bits wide, so BXMSS trees are limited to depth <!-- CONST START BXMSS_MAX_DEPTH -->32<!-- CONST END BXMSS_MAX_DEPTH -->.
+A BXMSS tree at that depth contains 2<sup><!-- CONST START BXMSS_MAX_DEPTH -->32<!-- CONST END BXMSS_MAX_DEPTH --></sup> WOTS+C leaves.
+An FXMSS shape which maximizes indexable leaf surface can hold up to \~2<sup><!-- CONST START FXMSS_MAX_LEAVES_LOG -->38.81<!-- CONST END FXMSS_MAX_LEAVES_LOG --></sup> WOTS+C leaves.
+
 However, this is impractical because FXMSS is a single-tree design XMSS-variant.
 A single-tree design puts a fundamental limit on the signer: *The signature budget is limited to the number of WOTS+C keys that can be constructed **up-front,*** during key-generation.
 This is because all WOTS+C keys in FXMSS must be arranged into a single merkle tree, whose root must be known before the SHRINCS public key can be fully computed.
 
-Assuming an extremely well-optimized and highly-parallel GPU implementation of WOTS+C, key-generation which can execute one SHA-256 compression per nanosecond on average, the most WOTS+C keys this signer could generate per second would be about 2<sup>21</sup>, or about 2<sup>32</sup> WOTS+C keys per hour.
+Assuming an extremely well-optimized and highly-parallel GPU implementation of WOTS+C key-generation which can execute one SHA-256 compression per nanosecond on average, the most WOTS+C keys this signer could generate per second would be about 2<sup>21</sup>, or about 2<sup>33</sup> WOTS+C keys per hour.
 Only after generating a suitable number of these WOTS+C keys can SHRINCS key-generation be completed.
 
 Let's be optimistic and assume this high-speed signer allocates one minute for stateful key generation.
@@ -375,11 +377,25 @@ High-frequency off-chain use-cases can be handled adequately by the stateless co
 The additional size of stateless signatures only becomes a problem in rare non-cooperative edge cases where force-closures are needed.
 
 
+### Why is the FXMSS index limited to <!-- CONST START FXMSS_INDEX_BITS -->32<!-- CONST END FXMSS_INDEX_BITS --> bits?
+
+The FXMSS `leaf_index` is decoded from the signature as a <!-- CONST START FXMSS_INDEX_BITS -->32<!-- CONST END FXMSS_INDEX_BITS -->-bit integer.
+Its maximum valid encoded value in the signature is at depth <!-- CONST START FXMSS_INDEX_BITS -->32<!-- CONST END FXMSS_INDEX_BITS --> or greater, where the highest index is `2**FXMSS_INDEX_BITS - 1`.
+Higher index values cannot be encoded.
+
+Yet, in the FXMSS `ADRS` encoding, we encode the leaf index field with 8 bytes big-endian, so some leading bits are always zero.
+One may wonder: Why not support full 64-bit FXMSS leaf indexing?
+
+The concrete bound for the stateful path in [the security analysis](https://github.com/SHRINCS/Security-Analysis) weakens as the number of WOTS+C leaves in the FXMSS tree grows.
+To address this, we must restrict the size of FXMSS trees.
+With a maximum leaf index size of <!-- CONST START FXMSS_INDEX_BITS -->32<!-- CONST END FXMSS_INDEX_BITS --> bits, signers can create at most \~2<sup><!-- CONST START FXMSS_MAX_LEAVES_LOG -->38.81<!-- CONST END FXMSS_MAX_LEAVES_LOG --></sup> WOTS+C leaves with a special shape that maximizes indexable leaf surface in the tree.
+
+
 ### What about hardware wallets?
 
 Low-power signers, especially early-generation hardware wallets, typically lack the fast and highly-parallel computing hardware needed for efficient key-generation and signing in a hash-based signature scheme.[^ledger-bench][^trezor-bench]
 
-Thankfully, signing with the stateful component of SHRINCS is very efficient and requires about <!-- CONST START UXMSS_255_SIGN_COMPRESSIONS_AVG -->133326<!-- CONST END UXMSS_255_SIGN_COMPRESSIONS_AVG --> hash invocations per signature for UXMSS.
+Thankfully, signing with the stateful component of SHRINCS is very efficient and requires about <!-- CONST START UXMSS_255_SIGN_COMPRESSIONS_AVG -->133326<!-- CONST END UXMSS_255_SIGN_COMPRESSIONS_AVG --> SHA-256 compressions per signature for UXMSS.
 Most of that work can be cached up-front during the stateful key-generation, which only requires about <!-- CONST START UXMSS_255_KEYGEN_COMPRESSIONS_STATEFUL_ONLY -->133631<!-- CONST END UXMSS_255_KEYGEN_COMPRESSIONS_STATEFUL_ONLY --> SHA-256 compressions - and even that can be reduced by decreasing the UXMSS tree depth.
 
 The stateless component is much harder for low-power signers to work with because its parameters are more-or-less fixed, and it requires about <!-- CONST START STATELESS_SIGN_COMPRESSIONS_AVG -->1707229<!-- CONST END STATELESS_SIGN_COMPRESSIONS_AVG --> SHA-256 compressions to sign.
@@ -403,8 +419,8 @@ Here follow the parameters of the stateful and stateless components.
 | `WOTS_C_CHAIN_BITS` | <!-- CONST START WOTS_C_CHAIN_BITS -->4<!-- CONST END WOTS_C_CHAIN_BITS --> | The number of bits encoded by each Winternitz key chain. |
 | `WOTS_C_CHAIN_COUNT` | <!-- CONST START WOTS_C_CHAIN_COUNT -->32<!-- CONST END WOTS_C_CHAIN_COUNT --> | The number of Winternitz chains. |
 | `FXMSS_HEIGHT` | <!-- CONST START FXMSS_HEIGHT -->255<!-- CONST END FXMSS_HEIGHT --> | The maximum FXMSS leaf depth, also used as the fixed root height. |
-| `BXMSS_MAX_DEPTH` | <!-- CONST START BXMSS_MAX_DEPTH -->64<!-- CONST END BXMSS_MAX_DEPTH --> | The maximum FXMSS leaf depth for balanced trees. |
-| `FXMSS_INDEX_BITS` | <!-- CONST START FXMSS_INDEX_BITS -->64<!-- CONST END FXMSS_INDEX_BITS --> | The maximum width in bits of the FXMSS node index. |
+| `BXMSS_MAX_DEPTH` | <!-- CONST START BXMSS_MAX_DEPTH -->32<!-- CONST END BXMSS_MAX_DEPTH --> | The maximum FXMSS leaf depth for balanced trees. |
+| `FXMSS_INDEX_BITS` | <!-- CONST START FXMSS_INDEX_BITS -->32<!-- CONST END FXMSS_INDEX_BITS --> | The maximum width in bits of the FXMSS node index. |
 
 #### Stateless Parameters
 
@@ -434,7 +450,7 @@ We show formulas for how these are computed, using the integer operations define
 |`FXMSS_SIGNATURE_SIZE_MIN`| <!-- CONST START FXMSS_SIGNATURE_SIZE_MIN -->530<!-- CONST END FXMSS_SIGNATURE_SIZE_MIN --> | `2 + WOTS_C_CHAINS_SIZE + 16` | The minimum byte size of an FXMSS signature. |
 |`FXMSS_SIGNATURE_SIZE_MAX`| <!-- CONST START FXMSS_SIGNATURE_SIZE_MAX -->4594<!-- CONST END FXMSS_SIGNATURE_SIZE_MAX --> | `2 + WOTS_C_CHAINS_SIZE + 16 * FXMSS_HEIGHT` | The maximum byte size of an FXMSS signature. |
 |`SHRINCS_SF_SIGNATURE_SIZE_MIN`| <!-- CONST START SHRINCS_SF_SIGNATURE_SIZE_MIN -->548<!-- CONST END SHRINCS_SF_SIGNATURE_SIZE_MIN --> | `1 + 16 + 1 + FXMSS_SIGNATURE_SIZE_MIN` | The minimum byte size of a stateful SHRINCS signature: an indicator byte, a randomizer, a leaf index, and an FXMSS signature. |
-|`SHRINCS_SF_SIGNATURE_SIZE_MAX`| <!-- CONST START SHRINCS_SF_SIGNATURE_SIZE_MAX -->4619<!-- CONST END SHRINCS_SF_SIGNATURE_SIZE_MAX --> | `1 + 16 + 8 + FXMSS_SIGNATURE_SIZE_MAX` | The maximum byte size of a stateful SHRINCS signature. Must stay below `SHRINCS_SL_SIGNATURE_SIZE`, so that the two signature shapes remain distinguishable by length. |
+|`SHRINCS_SF_SIGNATURE_SIZE_MAX`| <!-- CONST START SHRINCS_SF_SIGNATURE_SIZE_MAX -->4615<!-- CONST END SHRINCS_SF_SIGNATURE_SIZE_MAX --> | `1 + 16 + ceildiv(FXMSS_INDEX_BITS, 8) + FXMSS_SIGNATURE_SIZE_MAX` | The maximum byte size of a stateful SHRINCS signature. Must stay below `SHRINCS_SL_SIGNATURE_SIZE`, so that the two signature shapes remain distinguishable by length. |
 
 #### Stateless Constants
 
@@ -1110,7 +1126,7 @@ HMAC-SHA256.
   - `sk_prf`: a 16-byte secret.
   - `pk_seed`: a 16-byte public seed.
   - `leaf_height`: an 8-bit unsigned integer, the height of the signing leaf.
-  - `leaf_index`: a 64-bit unsigned integer, the index of the signing leaf.
+  - `leaf_index`: a 32-bit unsigned integer, the index of the signing leaf.
   - `M`: a message of at most `2**61 - 1 - 64 - 25` bytes.
 - Output:
   - a 16-byte hash.
@@ -1122,7 +1138,7 @@ def PRF_msg_sf(
     sk_prf: Bytes[16],
     pk_seed: Bytes[16],
     leaf_height: UInt8,
-    leaf_index: UInt64,
+    leaf_index: UInt32,
     M: Bytes[:2**61 - 1 - 64 - 25],
 ) -> Bytes[16]:
   leaf = to_bytes(leaf_height, 1) + to_bytes(leaf_index, 8)
@@ -1137,7 +1153,7 @@ Unlike `PRF_msg_sl`, `PRF_msg_sf` takes no additional randomness, so stateful si
 Repeating a stateful signing call with the same secret key, state counter, message, and context returns an identical signature.
 This holds only if the secret key, including its cached `sl_root` and `sf_root`, is unchanged between the calls and both computations are free of faults.
 
-The leaf position is encoded as one byte of height followed by eight bytes of index, matching the prefix of a [stateful address](#stateful-adrs-format).
+The leaf position is encoded as one byte of height followed by eight bytes of index, matching the prefix of a [stateful address](#stateful-adrs-format).[^fxmss_index_32]
 
 
 #### Message Digest Functions
@@ -1187,7 +1203,7 @@ The `H_msg_sf` message hash function. Produces the 32-byte signing digest for th
   - `pk_seed`: a 16-byte public seed.
   - `sf_root`: the 16-byte stateful root hash.
   - `leaf_height`: an 8-bit unsigned integer, the height of the signing leaf.
-  - `leaf_index`: a 64-bit unsigned integer, the index of the signing leaf.
+  - `leaf_index`: a 32-bit unsigned integer, the index of the signing leaf.
   - `M`: a message of at most `2**61 - 1 - 57` bytes.
 - Output:
   - a 32-byte hash.
@@ -1202,7 +1218,7 @@ def H_msg_sf(
     pk_seed: Bytes[16],
     sf_root: Bytes[16],
     leaf_height: UInt8,
-    leaf_index: UInt64,
+    leaf_index: UInt32,
     M: Bytes[:2**61 - 1 - 57],
 ) -> Bytes[32]:
   leaf = to_bytes(leaf_height, 1) + to_bytes(leaf_index, 8)
@@ -1210,7 +1226,7 @@ def H_msg_sf(
 ```
 <!-- DOC END H_msg_sf -->
 
-The leaf position is encoded as one byte of height followed by eight bytes of index, matching the prefix of a [stateful address](#stateful-adrs-format).
+The leaf position is encoded as one byte of height followed by eight bytes of index, matching the prefix of a [stateful address](#stateful-adrs-format).[^fxmss_index_32]
 
 Unlike `H_msg_sl`, `H_msg_sf` is specific to the stateful component and therefore need not match the definition of `H_msg` in FIPS-205[^slhdsa].
 This accounts for two intentional differences from `H_msg_sl`:
@@ -2281,7 +2297,7 @@ This specification only defines two shapes: BXMSS and UXMSS. For security and pr
 Signers _may_ design custom shapes,[^fxmss_node_index] as the verifier is agnostic to the shape of the signer's FXMSS tree.
 
 To define a custom shape, pick a set `L` of WOTS+C leaf node positions.
-A node position is a non-negative integer tuple `(height, index)`, where `height <= FXMSS_HEIGHT` and `index < 2**32`.
+A node position is a non-negative integer tuple `(height, index)`, where `height <= FXMSS_HEIGHT` and `index < 2**FXMSS_INDEX_BITS`.
 The root of the FXMSS tree is `r = (FXMSS_HEIGHT, 0)`.
 Let `I` be the set of all internal nodes connecting the root `r` to all the leaves in `L`.
 Each internal node at `(h, i)` has child nodes at positions `(h-1, 2*i)` and `(h-1, 2*i + 1)`, both of which must be in the union `L ∪ I`.
@@ -2290,7 +2306,6 @@ Nodes in `L` have no children.
 
 The requirements for a custom shape are as follows.
 
-- `|L| <= 2**64`.
 - `L` must not contain the root node `r`.
 - The sets `L` and `I` must be fully determined by the `shape` and `depth` bytes at key generation time, and must never change for that key.
 - The sets `L` and `I` must not intersect, i.e. an FXMSS node can be a leaf node _or_ an internal node, but not both.
@@ -2308,7 +2323,7 @@ The `(shape, depth)` bytes must be populated in the `SF_WOTS_C_PRF` ADRS type to
 
 ##### Caveats
 
-- Only nodes with index less than `2**64` are indexable in FXMSS.[^fxmss_node_index]
+- Only nodes with index less than `2**FXMSS_INDEX_BITS` are indexable in FXMSS.[^fxmss_node_index]
 - BXMSS depths above `BXMSS_MAX_DEPTH` are invalid. Generating a tree at a supported depth can still be impractical.
 - A tree of depth 0 has no stateful signatures, whatever its shape.
   Its root is the only position a WOTS+C leaf could occupy, and a signature made there carries no authentication path, so it falls below `FXMSS_SIGNATURE_SIZE_MIN` and every verifier rejects it.
@@ -2354,7 +2369,7 @@ def fxmss_node(
   assert tree_shape == FXMSS_SHAPE_UNBALANCED or tree_shape == FXMSS_SHAPE_BALANCED
   assert FXMSS_HEIGHT - node_height <= tree_depth
   assert node_index < 2**(FXMSS_HEIGHT - node_height)
-  # Balanced leaf indexes must fit in the 64-bit address field.
+  # Balanced leaf indexes must fit in FXMSS_INDEX_BITS bits.
   assert tree_shape != FXMSS_SHAPE_BALANCED or tree_depth <= FXMSS_INDEX_BITS
   # Unbalanced nodes lie on the left spine or are its right children.
   assert tree_shape == FXMSS_SHAPE_BALANCED or node_index == 0 or node_index == 1
@@ -2393,8 +2408,7 @@ an FXMSS signature.
 - Inputs:
   - `message_digest`: a 32-byte message digest.
   - `sk_seed`: a 16-byte secret.
-  - `leaf_index`: a 64-bit unsigned integer, the index (from the left) of the signing leaf in the FXMSS layer.
-    Must be less than `2**32`.
+  - `leaf_index`: a 32-bit unsigned integer, the index (from the left) of the signing leaf in the FXMSS layer.
   - `leaf_height`: an 8-bit unsigned integer, equal to `FXMSS_HEIGHT` minus the depth of the signing leaf.
   - `pk_seed`: a 16-byte public seed.
   - `tree_shape`: an 8-bit unsigned integer, the FXMSS tree shape, either
@@ -2409,7 +2423,7 @@ This function is only used in the stateful path, and only by the signer.
 def fxmss_sign(
     message_digest: Bytes[32],
     sk_seed: Bytes[16],
-    leaf_index: UInt64,
+    leaf_index: UInt32,
     leaf_height: UInt8,
     pk_seed: Bytes[16],
     tree_shape: UInt8,
@@ -2418,7 +2432,7 @@ def fxmss_sign(
   assert tree_shape == FXMSS_SHAPE_UNBALANCED or tree_shape == FXMSS_SHAPE_BALANCED
   assert FXMSS_HEIGHT - tree_depth <= leaf_height < FXMSS_HEIGHT
   assert leaf_index < 2**(FXMSS_HEIGHT - leaf_height)
-  # Balanced leaf indexes must fit in the 64-bit address field.
+  # Balanced leaf indexes must fit in FXMSS_INDEX_BITS bits.
   assert tree_shape != FXMSS_SHAPE_BALANCED or tree_depth <= FXMSS_INDEX_BITS
   # Unbalanced nodes lie on the left spine or are its right children.
   assert tree_shape == FXMSS_SHAPE_BALANCED or leaf_index == 0 or leaf_index == 1
@@ -2458,7 +2472,7 @@ The FXMSS verification function. Recovers an FXMSS root from a `signature` on a 
 WOTS+C leaf in the tree.
 
 - Inputs:
-  - `leaf_index`: a 64-bit unsigned integer, the left-to-right position of the WOTS+C signing leaf.
+  - `leaf_index`: a 32-bit unsigned integer, the left-to-right position of the WOTS+C signing leaf.
   - `leaf_height`: an 8-bit unsigned integer, the height of the WOTS+C signing leaf.
   - `signature`: a signature of length proportional to the leaf depth
     `FXMSS_HEIGHT - leaf_height`. Specifically:
@@ -2475,7 +2489,7 @@ This function is only used in the stateful path, and only by the verifier.
 
 ```py
 def fxmss_pubkey_from_sig(
-    leaf_index: UInt64,
+    leaf_index: UInt32,
     leaf_height: UInt8,
     signature: Bytes[FXMSS_SIGNATURE_SIZE_MIN:FXMSS_SIGNATURE_SIZE_MAX],
     message_digest: Bytes[32],
@@ -3098,7 +3112,7 @@ next WOTS+C leaf for the given `sf_structure` and `state_ctr`.
   - `state_ctr`: a 64-bit unsigned integer, the number of stateful signatures the keypair has
     previously issued, or `None`.
 - Outputs:
-  - a 64-bit unsigned integer, the left-to-right index of the next WOTS+C leaf in the FXMSS tree.
+  - a 32-bit unsigned integer, the left-to-right index of the next WOTS+C leaf in the FXMSS tree.
   - an 8-bit unsigned integer, equal to `FXMSS_HEIGHT` minus the depth of the next WOTS+C leaf.
 
 Returns `None` if `state_ctr` is `None`, or if it is at least the number of WOTS+C leaves in the
@@ -3110,7 +3124,7 @@ This function is only used in the stateful path, and only by the signer.
 ```py
 def shrincs_sf_leaf_select(
     sf_structure: Bytes[2], state_ctr: Optional[UInt64]
-) -> Optional[tuple[UInt64, UInt8]]:
+) -> Optional[tuple[UInt32, UInt8]]:
   tree_shape, tree_depth = sf_structure
 
   assert tree_shape == FXMSS_SHAPE_UNBALANCED or tree_shape == FXMSS_SHAPE_BALANCED
@@ -3126,8 +3140,7 @@ def shrincs_sf_leaf_select(
     elif state_ctr < tree_depth:
       return (1, FXMSS_HEIGHT - 1 - state_ctr)
   elif tree_shape == FXMSS_SHAPE_BALANCED:
-    # At the index width, every counter selects a leaf and the leaf count would overflow.
-    if tree_depth >= FXMSS_INDEX_BITS or state_ctr < 2**tree_depth:
+    if state_ctr < 2**tree_depth:
       return (state_ctr, FXMSS_HEIGHT - tree_depth)
 
   # The counter is out of range for this tree.
@@ -3439,9 +3452,10 @@ This document is licensed under either the CC0-1.0 or MIT license, at your optio
     By the birthday paradox, a generic search can find two inputs with the same 16-byte hash output after approximately 2<sup>64</sup> evaluations.
     This does not conflict with the category 1 target because SHRINCS does not rely on preventing such collisions to resist signature forgery.
 [^xmss-directional]: Can we still prove XMSS secure if we use an unstructured (directionless) tree, a la taproot? (better privacy and XMSS clients are more flexible) No. Unstructured XMSS trees would give an attacker an advantage in multi-target attacks. Say you have an XMSS tree with height two (i.e. four leaves). Let's say you reveal the two intermediate nodes in the first layer to an attacker, e.g. by signing a transaction. The hash function used to compute both of these nodes must be the same - otherwise it would not be a directionless tree - So the attacker can try preimage search on both hash function outputs at once. This doubles their chances of successfully finding a preimage. Scaled up, with more target hashes, the attacker increases their advantage even more.
-[^fxmss_node_index]: The key requirement for a valid FXMSS tree shape is that the indexes of all nodes must fit in a 64-bit unsigned integer. This means that while FXMSS trees can be up to 255 layers deep, only the leftmost 2<sup>64</sup> nodes in each layer are indexable. This provides plenty of space while maintaining a fixed max-length encoding for node indexes.
+[^fxmss_node_index]: The key requirement for a valid FXMSS tree shape is that the indexes of all nodes must fit in a 32-bit unsigned integer. This means that while FXMSS trees can be up to 255 layers deep, only the leftmost 2<sup>32</sup> nodes in each layer are indexable. This provides plenty of space while maintaining a fixed max-length encoding for node indexes.
 [^last_two_sigs]: The last two UXMSS leaves are both at equal depth, and so their signatures both have the same length.
 [^bip340_sha256_bench]: https://github.com/mjthatch/bip340-vs-sha256
 [^const_sum_general_formula]: When `WOTS_C_CHAIN_BITS` does not divide 128, `base_2b` pads the trailing index with `WOTS_C_CHAIN_BITS * WOTS_C_CHAIN_COUNT - 128` zero low-order bits. The formula accounts for this, so the target remains centered over the actual index distribution. When `128 % WOTS_C_CHAIN_BITS == 0`, then one may use the much simpler formula `ceildiv(WOTS_C_CHAIN_COUNT * (2**WOTS_C_CHAIN_BITS - 1), 2)`. We use the general formula for flexibility across parameter sets.
 [^grafting]: "Grafting Trees: a Fault Attack against the SPHINCS framework", https://eprint.iacr.org/2018/102
 [^sphincs-faults]: "Practical Fault Injection Attacks on SPHINCS", https://eprint.iacr.org/2018/674
+[^fxmss_index_32]: The FXMSS leaf index is a 32-bit unsigned integer, but is encoded as 8 bytes (big-endian) so that when concatenated with the leading leaf height byte, it matches the leading 9 bytes of the encoded ADRS that is supplied to the other hash functions.

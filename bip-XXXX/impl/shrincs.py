@@ -104,8 +104,8 @@ SPHX_XMSS_HEIGHT   = 9
 SPHX_FORS_HEIGHT   = 13
 SPHX_FORS_COUNT    = 10
 FXMSS_HEIGHT       = 255
-BXMSS_MAX_DEPTH    = 64
-FXMSS_INDEX_BITS   = 64
+BXMSS_MAX_DEPTH    = 32
+FXMSS_INDEX_BITS   = 32
 
 assert BXMSS_MAX_DEPTH <= FXMSS_INDEX_BITS
 
@@ -134,7 +134,7 @@ HYPERTREE_SIGNATURE_SIZE      = SPHX_LAYER_COUNT * SPHX_XMSS_SIGNATURE_SIZE
 FXMSS_SIGNATURE_SIZE_MIN      = 2 + WOTS_C_CHAINS_SIZE + 16
 FXMSS_SIGNATURE_SIZE_MAX      = 2 + WOTS_C_CHAINS_SIZE + 16 * FXMSS_HEIGHT
 SHRINCS_SF_SIGNATURE_SIZE_MIN = 1 + 16 + 1 + FXMSS_SIGNATURE_SIZE_MIN
-SHRINCS_SF_SIGNATURE_SIZE_MAX = 1 + 16 + 8 + FXMSS_SIGNATURE_SIZE_MAX
+SHRINCS_SF_SIGNATURE_SIZE_MAX = 1 + 16 + ceildiv(FXMSS_INDEX_BITS, 8) + FXMSS_SIGNATURE_SIZE_MAX
 FORS_DIGEST_SIZE              = ceildiv(SPHX_FORS_COUNT * SPHX_FORS_HEIGHT, 8)
 FORS_SIGNATURE_SIZE           = 16 * SPHX_FORS_COUNT * (SPHX_FORS_HEIGHT + 1)
 SPHX_TREE_INDEX_BITS          = SPHX_XMSS_HEIGHT * (SPHX_LAYER_COUNT - 1)
@@ -537,7 +537,7 @@ def H_msg_sf(
     pk_seed: Bytes[16],
     sf_root: Bytes[16],
     leaf_height: UInt8,
-    leaf_index: UInt64,
+    leaf_index: UInt32,
     M: Bytes[:2**61 - 1 - 57],
 ) -> Bytes[32]:
   """
@@ -548,7 +548,7 @@ def H_msg_sf(
     - `pk_seed`: a 16-byte public seed.
     - `sf_root`: the 16-byte stateful root hash.
     - `leaf_height`: an 8-bit unsigned integer, the height of the signing leaf.
-    - `leaf_index`: a 64-bit unsigned integer, the index of the signing leaf.
+    - `leaf_index`: a 32-bit unsigned integer, the index of the signing leaf.
     - `M`: a message of at most `2**61 - 1 - 57` bytes.
   - Output:
     - a 32-byte hash.
@@ -584,7 +584,7 @@ def PRF_msg_sf(
     sk_prf: Bytes[16],
     pk_seed: Bytes[16],
     leaf_height: UInt8,
-    leaf_index: UInt64,
+    leaf_index: UInt32,
     M: Bytes[:2**61 - 1 - 64 - 25],
 ) -> Bytes[16]:
   """
@@ -595,7 +595,7 @@ def PRF_msg_sf(
     - `sk_prf`: a 16-byte secret.
     - `pk_seed`: a 16-byte public seed.
     - `leaf_height`: an 8-bit unsigned integer, the height of the signing leaf.
-    - `leaf_index`: a 64-bit unsigned integer, the index of the signing leaf.
+    - `leaf_index`: a 32-bit unsigned integer, the index of the signing leaf.
     - `M`: a message of at most `2**61 - 1 - 64 - 25` bytes.
   - Output:
     - a 16-byte hash.
@@ -1231,7 +1231,7 @@ def fxmss_node(
   assert tree_shape == FXMSS_SHAPE_UNBALANCED or tree_shape == FXMSS_SHAPE_BALANCED
   assert FXMSS_HEIGHT - node_height <= tree_depth
   assert node_index < 2**(FXMSS_HEIGHT - node_height)
-  # Balanced leaf indexes must fit in the 64-bit address field.
+  # Balanced leaf indexes must fit in FXMSS_INDEX_BITS bits.
   assert tree_shape != FXMSS_SHAPE_BALANCED or tree_depth <= FXMSS_INDEX_BITS
   # Unbalanced nodes lie on the left spine or are its right children.
   assert tree_shape == FXMSS_SHAPE_BALANCED or node_index == 0 or node_index == 1
@@ -1260,7 +1260,7 @@ def fxmss_node(
 def fxmss_sign(
     message_digest: Bytes[32],
     sk_seed: Bytes[16],
-    leaf_index: UInt64,
+    leaf_index: UInt32,
     leaf_height: UInt8,
     pk_seed: Bytes[16],
     tree_shape: UInt8,
@@ -1274,8 +1274,7 @@ def fxmss_sign(
   - Inputs:
     - `message_digest`: a 32-byte message digest.
     - `sk_seed`: a 16-byte secret.
-    - `leaf_index`: a 64-bit unsigned integer, the index (from the left) of the signing leaf in the FXMSS layer.
-      Must be less than `2**32`.
+    - `leaf_index`: a 32-bit unsigned integer, the index (from the left) of the signing leaf in the FXMSS layer.
     - `leaf_height`: an 8-bit unsigned integer, equal to `FXMSS_HEIGHT` minus the depth of the signing leaf.
     - `pk_seed`: a 16-byte public seed.
     - `tree_shape`: an 8-bit unsigned integer, the FXMSS tree shape, either
@@ -1289,7 +1288,7 @@ def fxmss_sign(
   assert tree_shape == FXMSS_SHAPE_UNBALANCED or tree_shape == FXMSS_SHAPE_BALANCED
   assert FXMSS_HEIGHT - tree_depth <= leaf_height < FXMSS_HEIGHT
   assert leaf_index < 2**(FXMSS_HEIGHT - leaf_height)
-  # Balanced leaf indexes must fit in the 64-bit address field.
+  # Balanced leaf indexes must fit in FXMSS_INDEX_BITS bits.
   assert tree_shape != FXMSS_SHAPE_BALANCED or tree_depth <= FXMSS_INDEX_BITS
   # Unbalanced nodes lie on the left spine or are its right children.
   assert tree_shape == FXMSS_SHAPE_BALANCED or leaf_index == 0 or leaf_index == 1
@@ -1316,7 +1315,7 @@ def fxmss_sign(
   return sig + concat(auth_path)
 
 def fxmss_pubkey_from_sig(
-    leaf_index: UInt64,
+    leaf_index: UInt32,
     leaf_height: UInt8,
     signature: Bytes[FXMSS_SIGNATURE_SIZE_MIN:FXMSS_SIGNATURE_SIZE_MAX],
     message_digest: Bytes[32],
@@ -1328,7 +1327,7 @@ def fxmss_pubkey_from_sig(
   WOTS+C leaf in the tree.
 
   - Inputs:
-    - `leaf_index`: a 64-bit unsigned integer, the left-to-right position of the WOTS+C signing leaf.
+    - `leaf_index`: a 32-bit unsigned integer, the left-to-right position of the WOTS+C signing leaf.
     - `leaf_height`: an 8-bit unsigned integer, the height of the WOTS+C signing leaf.
     - `signature`: a signature of length proportional to the leaf depth
       `FXMSS_HEIGHT - leaf_height`. Specifically:
@@ -1743,7 +1742,7 @@ def shrincs_pubkey_from_seckey(shrincs_seckey: Bytes[82]) -> Bytes[48]:
 
 def shrincs_sf_leaf_select(
     sf_structure: Bytes[2], state_ctr: Optional[UInt64]
-) -> Optional[tuple[UInt64, UInt8]]:
+) -> Optional[tuple[UInt32, UInt8]]:
   """
   The SHRINCS stateful-path leaf-selection function. Computes the position `(index, height)` of the
   next WOTS+C leaf for the given `sf_structure` and `state_ctr`.
@@ -1753,7 +1752,7 @@ def shrincs_sf_leaf_select(
     - `state_ctr`: a 64-bit unsigned integer, the number of stateful signatures the keypair has
       previously issued, or `None`.
   - Outputs:
-    - a 64-bit unsigned integer, the left-to-right index of the next WOTS+C leaf in the FXMSS tree.
+    - a 32-bit unsigned integer, the left-to-right index of the next WOTS+C leaf in the FXMSS tree.
     - an 8-bit unsigned integer, equal to `FXMSS_HEIGHT` minus the depth of the next WOTS+C leaf.
 
   Returns `None` if `state_ctr` is `None`, or if it is at least the number of WOTS+C leaves in the
@@ -1777,8 +1776,7 @@ def shrincs_sf_leaf_select(
     elif state_ctr < tree_depth:
       return (1, FXMSS_HEIGHT - 1 - state_ctr)
   elif tree_shape == FXMSS_SHAPE_BALANCED:
-    # At the index width, every counter selects a leaf and the leaf count would overflow.
-    if tree_depth >= FXMSS_INDEX_BITS or state_ctr < 2**tree_depth:
+    if state_ctr < 2**tree_depth:
       return (state_ctr, FXMSS_HEIGHT - tree_depth)
 
   # The counter is out of range for this tree.
