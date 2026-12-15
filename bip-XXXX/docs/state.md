@@ -44,7 +44,7 @@ On the other hand, if the state update is committed before the secret key is use
 Of course, fault injection attacks on the state storage medium must still be mitigated.
 The signer must never create a signature until it is confident the state storage cannot be rolled back.
 
-If using multiple storage media (see [Redundancy](#redundancy)) then the wallet must commit the state update to all available storage media before creating the signature.
+If using multiple storage media (see [Redundancy](#redundancy)) then the wallet must commit the state update to all configured storage media before creating the signature.
 
 ### Offloading
 
