@@ -1,5 +1,6 @@
 ```
   BIP: 363
+  Layer: Applications
   Title: SHRINCS: A Compact Hash-Based Signature Scheme
   Authors: conduition <conduition@proton.me>
            Ethan Heilman <ethan.r.heilman@gmail.com>
