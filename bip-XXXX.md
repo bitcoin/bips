@@ -177,6 +177,15 @@ The stateless component also admits a small speedup if an implementation can [ca
 One can also improve stateless SHRINCS signing performance at the cost of stateless signature budget, using hypertree pruning[^pruning].
 
 
+## Security
+
+The [work-in-progress security analysis](https://github.com/SHRINCS/Security-Analysis) proves that SHRINCS is existentially unforgeable under chosen-message attacks (EUF-CMA), provided that signers manage state as specified.
+This specification claims no other security property for SHRINCS signatures, such as strong unforgeability (SUF-CMA) or the beyond-unforgeability features (BUFF)[^buff].
+In particular, message binding is weak in SHRINCS: a signer can produce a signature that is valid for two different messages with about 2<sup>70</sup> SHA-256 compressions.
+
+Signers and verifiers of SHRINCS **must not depend on unproven security properties.**
+
+
 ## Rationale
 
 ### Why not use a standardized SLH-DSA parameter set?
@@ -3367,8 +3376,9 @@ See [the docs for `wots_c_grind_to_constant_sum`](#wots_c_grind_to_constant_sum)
 Still, as this python code is the official specification of SHRINCS, we must account for even extremely low-probability paths in the control flow of the algorithms.
 Real-world implementations may treat `shrincs_sign`, `fxmss_sign`, `wots_c_sign`, and `wots_c_grind_to_constant_sum` as infallible functions, provided all input invariants are satisfied.
 
+## Usage Risks
 
-## Computation Faults
+### Computation Faults
 
 As in SLH-DSA, a computation fault during stateless signing can cause a WOTS-TW key in the hypertree to sign two different values, which can enable forgeries.[^grafting][^sphincs-faults]
 A signature produced under such a fault can still pass verification, so verifying a signature before releasing it does not detect the fault.
@@ -3376,6 +3386,25 @@ Passing random `opt_rand` to `shrincs_sign` does not prevent this either.
 Implementations on hardware where faults are a concern MUST use fault countermeasures, such as computing intermediate XMSS roots twice and comparing the results, or comparing them against cached copies.
 
 Computation faults during stateful signing are less likely to enable forgeries.
+
+### Unproven Properties
+
+Bitcoin users may be accustomed to the BUFF properties of Schnorr signatures, and must not depend on these same properties in SHRINCS, until and unless they are proven.
+We provide an instructive example of how dependence on unproven security properties can backfire.
+
+Consider a system which uses a signature as a proof of commitment to a mutually-exclusive choice: option A, or option B.
+A signer signs one of two messages, `"A"` or `"B"`.
+His signature is recorded, and referenced as evidence for his choice later.
+A voting system is one instance of such a use-case.
+
+This system implicitly depends for security on the BUFF property known as _message-bound signatures_ (MBS), which requires that a signature must verify for only **one** message.
+Without MBS, a malicious signer can equivocate by providing a signature which verifies under _both_ messages `"A"` and `"B"`, because a signature valid on message `"A"` **is not necessarily invalid on message `"B"`**, or on any other message, for that matter.
+
+SHRINCS lacks MBS security.
+A SHRINCS signer, with only \~2<sup>70</sup> SHA256 compressions, can find a collision between two message digests which map to the same WOTS index set, and thus produce a single signature which verifies over both messages.
+
+This class of attack requires the _signer_ to be malicious, as the signer has ultimate control of the message digest to sign.
+External attackers cannot control the message digest an honest SHRINCS signer signs, and so cannot reliably cause such collisions.
 
 
 ## Reference Implementation
@@ -3459,4 +3488,5 @@ This document is licensed under either the CC0-1.0 or MIT license, at your optio
 [^const_sum_general_formula]: When `WOTS_C_CHAIN_BITS` does not divide 128, `base_2b` pads the trailing index with `WOTS_C_CHAIN_BITS * WOTS_C_CHAIN_COUNT - 128` zero low-order bits. The formula accounts for this, so the target remains centered over the actual index distribution. When `128 % WOTS_C_CHAIN_BITS == 0`, then one may use the much simpler formula `ceildiv(WOTS_C_CHAIN_COUNT * (2**WOTS_C_CHAIN_BITS - 1), 2)`. We use the general formula for flexibility across parameter sets.
 [^grafting]: "Grafting Trees: a Fault Attack against the SPHINCS framework", https://eprint.iacr.org/2018/102
 [^sphincs-faults]: "Practical Fault Injection Attacks on SPHINCS", https://eprint.iacr.org/2018/674
+[^buff]: "BUFFing signature schemes beyond unforgeability and the case of post-quantum signatures", https://eprint.iacr.org/2020/1525
 [^fxmss_index_32]: The FXMSS leaf index is a 32-bit unsigned integer, but is encoded as 8 bytes (big-endian) so that when concatenated with the leading leaf height byte, it matches the leading 9 bytes of the encoded ADRS that is supplied to the other hash functions.
