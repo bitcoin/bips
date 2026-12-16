@@ -1,4 +1,4 @@
-# BIP FROST Signing reference implementation
+# BIP445 (FROST Signing) reference implementation
 #
 # It's worth noting that many functions, types, and exceptions were directly
 # copied or modified from the MuSig2 (BIP 327) reference code, found at:
@@ -310,6 +310,8 @@ def nonce_gen(
 
 
 def nonce_agg(pubnonces: List[bytes]) -> bytes:
+    if len(pubnonces) == 0:
+        raise ValueError("The pubnonces list must not be empty.")
     for idx, pubnonce in enumerate(pubnonces):
         if len(pubnonce) != 66:
             raise ValueError(f"The pubnonce at index {idx} must be a 66-byte array.")
@@ -522,6 +524,8 @@ def deterministic_sign(
     aux_rand: Optional[bytes],
 ) -> Tuple[bytes, bytes]:
     validate_session_params(n, t, ids, pubshares, thresh_pk)
+    if signer_id not in ids:
+        raise ValueError("The signer's id is missing from the ids list.")
     # aggothernonce is omitted if and only if there is a sole signer (u = 1). A sole
     # signer hashes the empty byte string and uses its own pubnonce as the aggnonce.
     if len(ids) == 1 and aggothernonce is not None:

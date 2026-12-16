@@ -662,6 +662,20 @@ def test_sign_and_verify_random(iterations: int) -> None:
                 msg,
                 aux_rand,
             )
+            assert_raises(
+                ValueError,
+                lambda: deterministic_sign(
+                    signer_secshares[-1],
+                    -1,
+                    aggothernonce,
+                    *det_signer_set,
+                    tweaks,
+                    tweak_modes,
+                    msg,
+                    aux_rand,
+                ),
+                lambda e: str(e) == "The signer's id is missing from the ids list.",
+            )
 
         signer_pubnonces.append(pubnonce_final)
         aggnonce = nonce_agg(signer_pubnonces)

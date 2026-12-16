@@ -265,5 +265,13 @@ def generate_nonce_agg_vectors():
         }
     )
     tc_id += 1
+    vectors["error_tests"].append(
+        {
+            "tc_id": tc_id,
+            "comment": "Public nonce list is empty",
+            "pubnonce_indices": [],
+            "error": expect_exception(lambda: nonce_agg([]), ValueError),
+        }
+    )
 
     write_test_vectors("nonce_agg_vectors.json", vectors)
