@@ -82,7 +82,9 @@ def serialize_varbytes(b: bytes) -> bytes:
 #
 def tapleaf_hash(script: bytes, tapleaf_ver: int = 0xc0) -> bytes:
     """Hash function for tree leaves"""
-    if not script:
+    # Script Validation sets no minimum size for the leaf script s, so an empty script
+    # is a valid leaf (as in BIP 341). Only a missing script is an error here.
+    if script is None:
         raise ValueError("tapleaf_hash: script is required")
     leaf = bytes([tapleaf_ver & 0xfe]) + serialize_varbytes(script)
     return tagged_hash("TapLeaf", leaf)
@@ -432,9 +434,11 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
         return False
 
 
-def negative_structure_tests() -> None:
-    """Malformed trees must raise -- never silently return a wrong root -- including under python -O."""
-    print("\nRunning negative structure tests...")
+def structure_tests() -> None:
+    """Structure checks that hold even under python -O: malformed trees must raise, never
+    silently return a wrong root, and valid edge cases (maximum depth, empty leaf script)
+    must be constructible."""
+    print("\nRunning structure tests...")
     leaf_a = {"leafVersion": 0xC0, "script": "51"}
     leaf_b = {"leafVersion": 0xC0, "script": "52"}
     leaf_c = {"leafVersion": 0xC0, "script": "53"}
@@ -462,7 +466,24 @@ def negative_structure_tests() -> None:
         except ValueError:
             pass
 
-    print("3/3 negative structure tests passed.")
+    # An empty leaf script is consensus-valid (no minimum size in Script Validation)
+    # and must be constructible, with a control block that commits to the root.
+    empty = {"leafVersion": 0xC0, "script": ""}
+    tree = [empty, leaf_a]
+    root = compute_merkle_root(tree)
+    cb = compute_control_block(0, tree)
+    if len(cb) != 33 or cb[0] != 0xC1:
+        raise SystemExit("FAILED: wrong control block for an empty leaf script")
+    if tapbranch_hash(tapleaf_hash(b"", 0xC0), cb[1:33]) != root:
+        raise SystemExit("FAILED: empty leaf script not constructible")
+    # The sibling's control block carries the empty leaf's tapleaf hash.
+    cb = compute_control_block(1, tree)
+    if len(cb) != 33 or cb[0] != 0xC1 or cb[1:33] != tapleaf_hash(b"", 0xC0):
+        raise SystemExit("FAILED: wrong control block next to an empty leaf script")
+    if tapbranch_hash(tapleaf_hash(bytes.fromhex("51"), 0xC0), cb[1:33]) != root:
+        raise SystemExit("FAILED: sibling of an empty leaf script not constructible")
+
+    print("4/4 structure tests passed.")
 
 
 def BIP360_tests() -> None:
@@ -478,7 +499,7 @@ def BIP360_tests() -> None:
         passed = sum(run_single_test(v, i + 1) for i, v in enumerate(test_vectors))
         failed += len(test_vectors) - passed
         print(f"\n{passed}/{len(test_vectors)} BIP-360 tests passed successfully.")
-    negative_structure_tests()
+    structure_tests()
     if failed:
         raise SystemExit(f"BIP-360 test vectors failed: {failed}")
 
