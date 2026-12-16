@@ -7,7 +7,7 @@
   Assigned: 2026-01-30
   License: CC0-1.0
   Discussion: 2024-07-31: https://groups.google.com/g/bitcoindev/c/PeMp2HQl-H4/m/AcJtK0aKAwAJ
-  Version: 0.14.0
+  Version: 0.14.1
   Requires: 340
 ```
 
@@ -18,7 +18,8 @@ This document proposes a standard for the Flexible Round-Optimized Schnorr Thres
 ## Copyright
 
 This document is made available under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
-The accompanying source code is licensed under the [MIT license](https://opensource.org/license/mit).
+The accompanying auxiliary files are licensed under the [MIT License](https://opensource.org/license/mit).
+The collection of test vectors therein (subdirectory `python/vectors/`) is, in addition to the MIT License, available under CC0 1.0 Universal.
 
 ## Motivation
 
@@ -720,6 +721,7 @@ Algorithm *DeterministicSign(secshare, signer_id, aggothernonce, n, t, id<sub>1.
   - The message *m*: a byte array[^max-msg-len]
   - The auxiliary randomness *aux_rand*: a 32-byte array (optional argument)
 - Run *ValidateSessionParams(n, t, u, id<sub>1..u</sub>, pubshare<sub>1..u</sub>, thresh_pk)*; fail if that fails
+- Fail if *signer_id* not in *id<sub>1..u</sub>*
 - Fail if *u = 1* and *aggothernonce* is present, or if *u > 1* and *aggothernonce* is absent
 - Let *tweak_ctx<sub>0</sub> = TweakCtxInit(thresh_pk)*; fail if that fails
 - For *i = 1 .. v*:
@@ -893,6 +895,7 @@ This document proposes a standard for the FROST threshold signature scheme that 
 
 ## Changelog
 
+- *0.14.1* (2026-12-16): Check *signer_id* earlier in *DeterministicSign*, reject an empty list in *NonceAgg*, and license the test vectors under CC0-1.0. Error test vectors were added for these checks.
 - *0.14.0* (2026-12-05): In *DeterministicSign*, decode *aggothernonce* with *cpoint_ext* instead of passing it to *NonceAgg*, so that the coordinator is no longer blamed when the other signers' nonces cancel, and fix the unforgeability argument for the infinity fallback in *GetSessionValues*. The affected test vectors were updated.
 - *0.13.0* (2026-12-04): Add the factor *g &middot; gacc*, by which *Sign* multiplies the secret share, to the *noncecoef* hash input, so that a threshold public key and its negation no longer give the same nonce coefficient *b*. The affected test vectors were regenerated.
 - *0.12.1* (2026-10-10): Add test vectors for *ValidateThresholdInfo* and for the upper bound *n <= 128* on the number of participants.

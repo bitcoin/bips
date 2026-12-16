@@ -7,7 +7,7 @@
 # Implementation of the Trusted Dealer Key Generation approach for FROST mentioned
 # in https://datatracker.ietf.org/doc/draft-irtf-cfrg-frost/15/ (Appendix D).
 #
-# It's worth noting that this isn't the only compatible method (with BIP FROST Signing),
+# It's worth noting that this isn't the only compatible method (with BIP445),
 # there are alternative key generation methods available, such as BIP-FROST-DKG:
 # https://github.com/BlockstreamResearch/bip-frost-dkg
 
@@ -15,10 +15,11 @@ from typing import Tuple, List
 import unittest
 import secrets
 
+# Import frost_ref first to set up secp256k1lab path
+from frost_ref import PlainPk
+from frost_ref.signing import derive_interpolating_value
 from secp256k1lab.secp256k1 import G, GE, Scalar
 from secp256k1lab.util import tagged_hash
-from frost_ref.signing import derive_interpolating_value
-from frost_ref import PlainPk
 
 
 COEFF_DERIVATION_TAG = "BIP0445/trusted/keygen"
