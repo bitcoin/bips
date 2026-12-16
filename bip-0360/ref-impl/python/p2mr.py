@@ -434,8 +434,10 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
         return False
 
 
-def negative_structure_tests() -> None:
-    """Malformed trees must raise -- never silently return a wrong root -- including under python -O."""
+def structure_tests() -> None:
+    """Structure checks that hold even under python -O: malformed trees must raise, never
+    silently return a wrong root, and valid edge cases (maximum depth, empty leaf script)
+    must be constructible."""
     print("\nRunning structure tests...")
     leaf_a = {"leafVersion": 0xC0, "script": "51"}
     leaf_b = {"leafVersion": 0xC0, "script": "52"}
@@ -470,9 +472,16 @@ def negative_structure_tests() -> None:
     tree = [empty, leaf_a]
     root = compute_merkle_root(tree)
     cb = compute_control_block(0, tree)
-    k = tapbranch_hash(tapleaf_hash(b"", 0xC0), cb[1:33])
-    if cb[0] != 0xC1 or k != root:
+    if len(cb) != 33 or cb[0] != 0xC1:
+        raise SystemExit("FAILED: wrong control block for an empty leaf script")
+    if tapbranch_hash(tapleaf_hash(b"", 0xC0), cb[1:33]) != root:
         raise SystemExit("FAILED: empty leaf script not constructible")
+    # The sibling's control block carries the empty leaf's tapleaf hash.
+    cb = compute_control_block(1, tree)
+    if len(cb) != 33 or cb[0] != 0xC1 or cb[1:33] != tapleaf_hash(b"", 0xC0):
+        raise SystemExit("FAILED: wrong control block next to an empty leaf script")
+    if tapbranch_hash(tapleaf_hash(bytes.fromhex("51"), 0xC0), cb[1:33]) != root:
+        raise SystemExit("FAILED: sibling of an empty leaf script not constructible")
 
     print("4/4 structure tests passed.")
 
@@ -490,7 +499,7 @@ def BIP360_tests() -> None:
         passed = sum(run_single_test(v, i + 1) for i, v in enumerate(test_vectors))
         failed += len(test_vectors) - passed
         print(f"\n{passed}/{len(test_vectors)} BIP-360 tests passed successfully.")
-    negative_structure_tests()
+    structure_tests()
     if failed:
         raise SystemExit(f"BIP-360 test vectors failed: {failed}")
 
