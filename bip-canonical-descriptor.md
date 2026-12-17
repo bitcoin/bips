@@ -207,7 +207,9 @@ different depth in the tree changes the merkle root, and MUST NOT be done.
 The key/value pairs of an annotation expression, as defined in [BIP 393](bip-0393.mediawiki), are
 also unordered: that document states that their order is not significant for interpretation. The
 pairs MUST be written in ascending order of their keys under the comparison rule. Annotations MUST
-NOT be added or removed.
+NOT be added or removed, including pairs whose keys the implementation does not recognize:
+[BIP 393](bip-0393.mediawiki) requires such keys to be ignored when interpreting a descriptor, not
+discarded from it.
 
 The elements of a multipath tuple are positional — [BIP 389](bip-0389.mediawiki) expands the first
 element into the first descriptor, the second into the second, and so on, which wallets commonly use
@@ -242,7 +244,13 @@ canonicalized. They are not part of canonicalization, which never applies them. 
 derivation they call for is the normalization of hardened derivation described in
 [BIP 380](bip-0380.mediawiki), extended under Preconditions to a final step that is a single
 hardened index, and, where an exporter deliberately includes less private key material than it
-holds, the derivation of the private key it includes.
+holds, the derivation of the keys it includes.
+
+An exporter SHOULD include key origin information for every key whose origin it knows, except a
+master key, whose fingerprint is computed from the key itself and which is written without key
+origin information. Key origin information is part of the text by which key expressions are
+ordered, so including it where known also fixes the order of the keys of `sortedmulti()` and its
+relatives.
 
 An exporter SHOULD write each extended public key as the key at the last hardened derivation step
 in its path from the master key, as described in the "Normalization of Key Expressions with
@@ -267,24 +275,36 @@ The exception is an exporter that deliberately includes less private key materia
 such as a watch-only export that must carry one private key but not the key it was derived from.
 Such an exporter derives the extended private key it intends to include, and SHOULD write it as the
 key at the last hardened derivation step in its path from the master key, in the same manner as an
-extended public key, with any unhardened steps written after it. A watch-only
+extended public key, with any unhardened steps written after it, unless it uses an encoded form as
+described below. A watch-only
 [BIP 392](bip-0392.mediawiki) `sp()` descriptor, for example, carries the scan private key but
-neither the spend private key nor the master key from which both are derived, and is exported as
+neither the spend private key nor the master key from which both are derived, and, where it cannot
+use the encoded form described below, is exported as
 `sp([fingerprint/352h/0h/0h/1h]xprv.../0,[fingerprint/352h/0h/0h/0h]xpub.../0)`.
 
-Where a wallet's receiving and change output scripts are described by two descriptors differing
-only in one derivation step at the same position in each key expression, they SHOULD be exported as
-one multipath descriptor as defined by [BIP 389](bip-0389.mediawiki), so that one canonical string
-describes the whole wallet. When they are so exported, the first element of each tuple MUST be the
-step of the receiving descriptor and the second the step of the change descriptor, following the
-convention of that document. A wallet using `0` for receiving and `1` for change is therefore
-written `<0;1>`, never `<1;0>`: the elements of a tuple are positional, so the two would be
-different descriptors with different canonical forms. The recommendation to export one multipath
-descriptor applies where the resulting multipath descriptor has a canonical form; where it does
-not, because of a hardened step within or after the tuple, each branch is exported as its own
-canonical descriptor. Where the consumer is known not to support multipath descriptors, the two
-descriptors SHOULD instead be exported separately, each in canonical form; see Backward
-Compatibility. An exporter MAY also offer the separate descriptors on request.
+A [BIP 392](bip-0392.mediawiki) `sp()` descriptor whose keys can be written as a single `spscan` or
+`spspend` encoded key SHOULD be exported in that form, with key origin information at the account
+level, rather than as two key expressions. The encoded key is shorter and conveys the same keys,
+without repeating the fingerprint and path they share, much as one multipath descriptor is preferred
+to two. The two-key form is exported only where the encoded form cannot be used, such as where the
+spend key is a `musig()` expression or the two keys have different origins. An exporter holding the
+master private key that writes a `spspend` encoded key includes less private key material than it
+holds, as described above, so the recommendation to write an extended private key as held does not
+apply.
+
+Where a wallet's receiving and change output scripts are described by two descriptors that differ
+only in a single derivation step within one or more of their key expressions, they SHOULD be
+exported as one multipath descriptor as defined by [BIP 389](bip-0389.mediawiki), with a tuple in
+place of each such step, so that one canonical string describes the whole wallet. When they are so
+exported, the first element of each tuple MUST be the step of the receiving descriptor and the
+second the step of the change descriptor, following the convention of that document. A wallet using
+`0` for receiving and `1` for change is therefore written `<0;1>`, never `<1;0>`: the elements of a
+tuple are positional, so the two would be different descriptors with different canonical forms. The
+recommendation to export one multipath descriptor applies where the resulting multipath descriptor
+has a canonical form; where it does not, because of a hardened step within or after the tuple, each
+branch is exported as its own canonical descriptor. Where the consumer is known not to support
+multipath descriptors, the two descriptors SHOULD instead be exported separately, each in canonical
+form; see Backward Compatibility. An exporter MAY also offer the separate descriptors on request.
 
 ### Extensions
 
@@ -376,13 +396,13 @@ canonicalization does not do, so they remain distinct. The precondition on harde
 an extended public key covers the cases where an exporter holding the private keys derives the key
 further: where [BIP 380](bip-0380.mediawiki) calls for it, and where the final step is a single
 hardened index. This document applies it to each branch of a multipath descriptor. The
-recommendation on export depth covers unhardened steps, so conforming exporters agree on the depth
-of extended public keys, and of extended private keys derived to withhold their parents, except
-where the final step is a hardened wildcard. Other differences
-remain even between conforming exporters, because they change what the descriptor conveys rather
-than how it is written: the presence or absence of key origin information, the presence of private
-key material and the depth at which it is held, and a public key written directly rather than as an
-extended key with its derivation.
+recommendations under Exporting cover unhardened steps, key origin information and the form of an
+`sp()` key, so conforming exporters agree on the depth of extended public keys, and of extended
+private keys derived to withhold their parents, except where the final step is a hardened wildcard.
+Other differences remain even between conforming exporters, because they change what the descriptor
+conveys rather than how it is written: key origin information that one exporter knows and another
+does not, the presence of private key material and the depth at which it is held, and a public key
+written directly rather than as an extended key with its derivation.
 
 **Why export the extended public key at the last hardened step?** Unhardened derivation needs only
 the extended public key, so a canonicalizer could derive through unhardened steps and remove the
