@@ -81,9 +81,7 @@ def serialize_varbytes(b: bytes) -> bytes:
 # P2MR-specific Functions
 #
 def tapleaf_hash(script: bytes, tapleaf_ver: int = 0xc0) -> bytes:
-    """Hash function for tree leaves"""
-    if not script:
-        raise ValueError("tapleaf_hash: script is required")
+    """Hash function for tree leaves. An empty script is a valid leaf (BIP 341)."""
     leaf = bytes([tapleaf_ver & 0xfe]) + serialize_varbytes(script)
     return tagged_hash("TapLeaf", leaf)
 
@@ -134,13 +132,17 @@ def compute_control_block(path: int, tree: ScriptTree) -> bytes:
         raise ValueError("compute_control_block: invalid tree node")
 
     control_block = b""
+    depth = 0
 
     while isinstance(tree, list):
         if len(tree) != 2:
             raise ValueError(f"expected binary branch, got {len(tree)} children")
+        depth += 1
         sibling = tree[(path & 1) ^ 1]
         tree = tree[(path & 1)]
-        control_block = compute_merkle_root(sibling) + control_block
+        # Hash the sibling at its real depth, so that the same depth limit applies
+        # as in compute_merkle_root(tree) for the whole tree.
+        control_block = compute_merkle_root(sibling, depth) + control_block
         path >>= 1
 
     if not isinstance(tree, dict):
@@ -453,6 +455,7 @@ def negative_structure_tests() -> None:
     cb = compute_control_block(0, tree)  # depth 128: still valid
     if len(cb) != 1 + 32 * CONTROL_MAX_NODE_COUNT:
         raise SystemExit("FAILED: wrong control block length at maximum depth")
+    deepest = tree
 
     tree = [tree, leaf_b]  # depth 129: consensus-invalid
     for attempt in (lambda: compute_merkle_root(tree), lambda: compute_control_block(0, tree)):
@@ -462,7 +465,18 @@ def negative_structure_tests() -> None:
         except ValueError:
             pass
 
-    print("3/3 negative structure tests passed.")
+    # The same limit applies when the leaf being spent is shallow but its sibling
+    # subtree reaches depth 129: compute_merkle_root refuses this tree, so
+    # compute_control_block must refuse it too.
+    shallow: ScriptTree = [leaf_c, deepest]  # leaf_c at depth 1, leaf_a at depth 129
+    for attempt in (lambda: compute_merkle_root(shallow), lambda: compute_control_block(0, shallow)):
+        try:
+            attempt()
+            raise SystemExit("FAILED: tree with a >128-deep sibling subtree accepted")
+        except ValueError:
+            pass
+
+    print("4/4 negative structure tests passed.")
 
 
 def BIP360_tests() -> None:
