@@ -62,7 +62,7 @@ def get_compact_size(n: int) -> bytes:
         raise ValueError(
             "get_compact_size: out of bounds! must be 0 <= n <= 0xffffffffffffffff"
         )
-    if n < 0xFD:  # single-byte case when size < 0xffff
+    if n < 0xFD:  # single-byte case when size < 0xfd
         return bytes([n])
     elif n <= 0xFFFF:
         return b"\xfd" + n.to_bytes(2, "little")
