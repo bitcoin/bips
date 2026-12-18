@@ -257,7 +257,8 @@ class Address:
   """
   Base class for typed addresses used by tweakable hash functions. `height` and
   `index` encode the common 9-byte prefix. On the stateless path they identify a
-  hypertree layer and XMSS tree. On the stateful path they identify an FXMSS node.
+  hypertree layer and XMSS tree. On the stateful path they identify an FXMSS node,
+  whose index is a `FXMSS_INDEX_BITS`-bit value which the 8-byte field zero-pads.
   Concrete subclasses select the address type and expose its meaningful payload
   fields.
   """
@@ -654,7 +655,7 @@ def wots_c_chain_iter(
     stop: UInt32,
     pk_seed: Bytes[16],
     node_height: UInt8,
-    node_index: UInt64,
+    node_index: UInt32,
     chain_index: UInt32,
 ) -> Bytes[16]:
   """
@@ -670,7 +671,7 @@ def wots_c_chain_iter(
       `2**WOTS_C_CHAIN_BITS - 1`.
     - `pk_seed`: a 16-byte public seed.
     - `node_height`: an 8-bit unsigned integer, the height of the WOTS+C leaf in the FXMSS tree.
-    - `node_index`: a 64-bit unsigned integer, the index of the WOTS+C leaf in the FXMSS tree.
+    - `node_index`: a 32-bit unsigned integer, the index of the WOTS+C leaf in the FXMSS tree.
     - `chain_index`: a 32-bit unsigned integer, the index of the chain within the keypair.
   - Output:
     - a 16-byte hash at index `stop`.
@@ -826,7 +827,7 @@ def wots_c_map_digest(
     pk_seed: Bytes[16],
     message_digest: Bytes[32],
     node_height: UInt8,
-    node_index: UInt64,
+    node_index: UInt32,
     counter: UInt16,
 ) -> Optional[Array[UInt16, WOTS_C_CHAIN_COUNT]]:
   """
@@ -837,7 +838,7 @@ def wots_c_map_digest(
     - `pk_seed`: a 16-byte public seed.
     - `message_digest`: a 32-byte intermediate message digest (from `H_msg_sf`).
     - `node_height`: an 8-bit unsigned integer, the height of the WOTS+C leaf in the FXMSS tree.
-    - `node_index`: a 64-bit unsigned integer, the index of the WOTS+C leaf in the FXMSS tree.
+    - `node_index`: a 32-bit unsigned integer, the index of the WOTS+C leaf in the FXMSS tree.
     - `counter`: a 16-bit unsigned integer.
   - Output:
     - a constant-sum set of hash chain indexes (`WOTS_C_CHAIN_COUNT` `WOTS_C_CHAIN_BITS`-bit
@@ -853,7 +854,7 @@ def wots_c_map_digest(
     return None
 
 def wots_c_grind_to_constant_sum(
-    pk_seed: Bytes[16], message_digest: Bytes[32], node_height: UInt8, node_index: UInt64
+    pk_seed: Bytes[16], message_digest: Bytes[32], node_height: UInt8, node_index: UInt32
 ) -> Result[tuple[UInt16, Array[UInt16, WOTS_C_CHAIN_COUNT]], WotsCGrindExhausted]:
   """
   The WOTS+C grinding function. Grinds up to `2**16` counters until one maps `message_digest` to a
@@ -863,7 +864,7 @@ def wots_c_grind_to_constant_sum(
     - `pk_seed`: a 16-byte public seed.
     - `message_digest`: a 32-byte intermediate message digest (from `H_msg_sf`).
     - `node_height`: an 8-bit unsigned integer, the height of the WOTS+C leaf in the FXMSS tree.
-    - `node_index`: a 64-bit unsigned integer, the index of the WOTS+C leaf in the FXMSS tree.
+    - `node_index`: a 32-bit unsigned integer, the index of the WOTS+C leaf in the FXMSS tree.
   - Outputs:
     - the smallest valid grinding `counter`: a 16-bit unsigned integer.
     - the constant-sum set of hash chain indexes it yields: `WOTS_C_CHAIN_COUNT`
@@ -883,7 +884,7 @@ def wots_c_pubkey_gen(
     sk_seed: Bytes[16],
     pk_seed: Bytes[16],
     node_height: UInt8,
-    node_index: UInt64,
+    node_index: UInt32,
     tree_shape: UInt8,
     tree_depth: UInt8,
 ) -> Bytes[16]:
@@ -895,7 +896,7 @@ def wots_c_pubkey_gen(
     - `sk_seed`: a 16-byte secret.
     - `pk_seed`: a 16-byte public seed.
     - `node_height`: an 8-bit unsigned integer, the height of the WOTS+C leaf in the FXMSS tree.
-    - `node_index`: a 64-bit unsigned integer, the index of the WOTS+C leaf in the FXMSS tree.
+    - `node_index`: a 32-bit unsigned integer, the index of the WOTS+C leaf in the FXMSS tree.
     - `tree_shape`: an 8-bit unsigned integer, the FXMSS tree shape.
     - `tree_depth`: an 8-bit unsigned integer, the depth of the FXMSS tree.
   - Output:
@@ -920,7 +921,7 @@ def wots_c_sign(
     sk_seed: Bytes[16],
     pk_seed: Bytes[16],
     node_height: UInt8,
-    node_index: UInt64,
+    node_index: UInt32,
     tree_shape: UInt8,
     tree_depth: UInt8,
 ) -> Result[Bytes[2 + WOTS_C_CHAINS_SIZE], WotsCGrindExhausted]:
@@ -933,7 +934,7 @@ def wots_c_sign(
     - `sk_seed`: a 16-byte secret.
     - `pk_seed`: a 16-byte public seed.
     - `node_height`: an 8-bit unsigned integer, the height of the WOTS+C leaf in the FXMSS tree.
-    - `node_index`: a 64-bit unsigned integer, the index of the WOTS+C leaf in the FXMSS tree.
+    - `node_index`: a 32-bit unsigned integer, the index of the WOTS+C leaf in the FXMSS tree.
     - `tree_shape`: an 8-bit unsigned integer, the FXMSS tree shape.
     - `tree_depth`: an 8-bit unsigned integer, the depth of the FXMSS tree.
   - Output:
@@ -963,7 +964,7 @@ def wots_c_pubkey_from_sig(
     message_digest: Bytes[32],
     pk_seed: Bytes[16],
     node_height: UInt8,
-    node_index: UInt64,
+    node_index: UInt32,
 ) -> Optional[Bytes[16]]:
   """
   The WOTS+C verification function. Recovers a WOTS+C public key from a `signature` on a 32-byte
@@ -974,7 +975,7 @@ def wots_c_pubkey_from_sig(
     - `message_digest`: a 32-byte message digest.
     - `pk_seed`: a 16-byte public seed.
     - `node_height`: an 8-bit unsigned integer, the height of the WOTS+C leaf in the FXMSS tree.
-    - `node_index`: a 64-bit unsigned integer, the index of the WOTS+C leaf in the FXMSS tree.
+    - `node_index`: a 32-bit unsigned integer, the index of the WOTS+C leaf in the FXMSS tree.
   - Output:
     - a 16-byte hash representing the WOTS+C public key, or null.
 
@@ -1205,7 +1206,7 @@ def hypertree_verify(
 
 def fxmss_node(
     sk_seed: Bytes[16],
-    node_index: UInt64,
+    node_index: UInt32,
     node_height: UInt8,
     pk_seed: Bytes[16],
     tree_shape: UInt8,
@@ -1217,7 +1218,7 @@ def fxmss_node(
 
   - Inputs:
     - `sk_seed`: a 16-byte secret.
-    - `node_index`: a 64-bit unsigned integer, the index (from the left) of the node in the FXMSS layer.
+    - `node_index`: a 32-bit unsigned integer, the index (from the left) of the node in the FXMSS layer.
     - `node_height`: an 8-bit unsigned integer, equal to `FXMSS_HEIGHT` minus the depth of the node.
     - `pk_seed`: a 16-byte public seed.
     - `tree_shape`: an 8-bit unsigned integer, the FXMSS tree shape, either
