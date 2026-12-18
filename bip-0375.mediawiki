@@ -11,7 +11,7 @@
   Assigned: 2025-01-08
   License: BSD-2-Clause
   Discussion: https://groups.google.com/g/bitcoindev/c/5G5wzqUXyk4
-  Version: 0.1.4
+  Version: 0.2.0
   Requires: 352, 370, 374
 </pre>
 
@@ -189,8 +189,9 @@ If any output does not have PSBT_OUT_SCRIPT set, the Signer must not yet add a s
 
 The Signer should additionally compute the silent payment addresses, optionally showing this data to the user instead of the computed segwit v1 addresses.
 
-If a sighash type is provided and there are silent payment outputs present, the signer must fail if the sighash type is not SIGHASH_ALL.
-If a sighash type is not provided and there are silent payment outputs present, the signer must sign using SIGHASH_ALL.<ref name="why_use_sighash_all"> ''' Why use only SIGHASH_ALL?''' BIP352 allows signing with SIGHASH_NONE and SIGHASH_SINGLE. However, silent payment capable PSBTs compute the output scripts deterministically based on the number and position of silent payment codes with the same scan key. SIGHASH_NONE and SIGHASH_SINGLE allow changing the amount or position of silent payment codes with the same scan and spend keys, which would invalidate computed output scripts.</ref>
+A sighash type can be provided in PSBT_IN_SIGHASH_TYPE or by a signature already on the input. If a sighash type is provided and there are silent payment outputs present, the Signer must fail if the sighash type is not SIGHASH_ALL.
+If a sighash type is not provided and there are silent payment outputs present, the Signer must sign using SIGHASH_ALL.<ref name="why_use_sighash_all"> ''' Why use only SIGHASH_ALL?''' BIP352 allows signing with SIGHASH_NONE and SIGHASH_SINGLE. However, silent payment capable PSBTs compute the output scripts deterministically based on the number and position of silent payment codes with the same scan key. SIGHASH_NONE and SIGHASH_SINGLE allow changing the amount or position of silent payment codes with the same scan and spend keys, which would invalidate computed output scripts.</ref>
+For a taproot input, SIGHASH_DEFAULT may be used in place of SIGHASH_ALL in both rules.<ref name="why_allow_sighash_default"> ''' Why accept SIGHASH_DEFAULT?''' BIP341 defines SIGHASH_DEFAULT as signing over the whole transaction just as SIGHASH_ALL does. This matches BIP352, which recommends SIGHASH_ALL (SIGHASH_DEFAULT for taproot inputs).</ref>
 
 ====Computing the ECDH Shares and DLEQ Proofs====
 
@@ -256,7 +257,7 @@ Validation is performed in 4 sequential checks. This [[bip-0375/validator/valida
 
 # '''PSBT Structure''' - Verify BIP375 field requirements
 # '''ECDH Coverage''' - Verify ECDH share presence and correctness using BIP374 DLEQ
-# '''Input Eligibility''' - Verify input constraints when silent payment outputs are present
+# '''Input Eligibility''' - Verify the [[#signer|Signer]] rules when silent payment outputs are present
 # '''Output Scripts''' - Verify output scripts match silent payment derivation
 
 Valid PSBTs are organized into 2 categories:
@@ -284,10 +285,22 @@ Use the provided [[bip-0375/test_runner.py|test runner]] to validate each test v
 | incorrect byte length for PSBT_IN_SP_ECDH_SHARE field
 |-
 | PSBT Structure
+| incorrect byte length for PSBT_IN_SP_ECDH_SHARE scan key
+|-
+| PSBT Structure
 | incorrect byte length for PSBT_IN_SP_DLEQ field
 |-
 | PSBT Structure
-| PSBT_GLOBAL_TX_MODIFIABLE field is non-zero when PSBT_OUT_SCRIPT set for sp output
+| PSBT_IN_SP_ECDH_SHARE scan key is not a valid point
+|-
+| PSBT Structure
+| PSBT_IN_SP_ECDH_SHARE value is not a valid point
+|-
+| PSBT Structure
+| PSBT_OUT_SP_V0_INFO scan key is not a valid point
+|-
+| PSBT Structure
+| PSBT_OUT_SP_V0_INFO spend key is not a valid point
 |-
 | PSBT Structure
 | missing PSBT_OUT_SCRIPT field when sending to non-sp output
@@ -299,16 +312,37 @@ Use the provided [[bip-0375/test_runner.py|test runner]] to validate each test v
 | missing PSBT_IN_SP_ECDH_SHARE field for input 0 when PSBT_OUT_SCRIPT set for sp output
 |-
 | ECDH Coverage
-| missing PSBT_IN_SP_DLEQ field for input when PSBT_IN_SP_ECDH_SHARE set
+| input 1 with no PSBT_IN_WITNESS_UTXO or PSBT_IN_NON_WITNESS_UTXO and no ECDH share
 |-
 | ECDH Coverage
-| missing PSBT_GLOBAL_SP_DLEQ field when PSBT_GLOBAL_SP_ECDH_SHARE set
+| P2SH input 1 with no PSBT_IN_REDEEM_SCRIPT and no ECDH share
+|-
+| ECDH Coverage
+| missing PSBT_IN_SP_DLEQ field for input when PSBT_IN_SP_ECDH_SHARE set
 |-
 | ECDH Coverage
 | invalid proof in PSBT_IN_SP_DLEQ field
 |-
 | ECDH Coverage
+| invalid proof in PSBT_IN_SP_DLEQ field when PSBT_OUT_SCRIPT not set for sp output
+|-
+| ECDH Coverage
+| missing PSBT_GLOBAL_SP_DLEQ field when PSBT_GLOBAL_SP_ECDH_SHARE set
+|-
+| ECDH Coverage
 | invalid proof in PSBT_GLOBAL_SP_DLEQ field
+|-
+| ECDH Coverage
+| invalid proof in PSBT_GLOBAL_SP_DLEQ field when PSBT_OUT_SCRIPT not set for sp output
+|-
+| ECDH Coverage
+| PSBT_GLOBAL_SP_DLEQ proven without input 1 (also missing PSBT_IN_BIP32_DERIVATION)
+|-
+| ECDH Coverage
+| PSBT_GLOBAL_SP_ECDH_SHARE set when the only input is ineligible (P2TR with NUMS internal key)
+|-
+| ECDH Coverage
+| eligible input keys sum to the point at infinity when PSBT_GLOBAL_SP_ECDH_SHARE set and PSBT_OUT_SCRIPT not set for sp output
 |-
 | ECDH Coverage
 | missing PSBT_IN_BIP32_DERIVATION field for input when PSBT_IN_SP_DLEQ set
@@ -322,14 +356,59 @@ Use the provided [[bip-0375/test_runner.py|test runner]] to validate each test v
 | ECDH Coverage
 | input 1 missing ECDH share for scan key with two inputs / one sp output
 |-
+| ECDH Coverage
+| P2WPKH PSBT_IN_BIP32_DERIVATION pubkey does not match scriptPubKey
+|-
+| ECDH Coverage
+| P2PKH PSBT_IN_BIP32_DERIVATION pubkey does not match scriptPubKey
+|-
+| ECDH Coverage
+| P2SH-P2WPKH PSBT_IN_BIP32_DERIVATION pubkey does not match scriptPubKey
+|-
+| ECDH Coverage
+| global ECDH share computed from a PSBT_IN_BIP32_DERIVATION pubkey not matching scriptPubKey
+|-
+| ECDH Coverage
+| P2TR input 1 with a NUMS PSBT_IN_TAP_INTERNAL_KEY that does not tweak to scriptPubKey and no ECDH share
+|-
+| ECDH Coverage
+| P2SH-P2WPKH input 1 with a non-P2WPKH PSBT_IN_REDEEM_SCRIPT that does not hash to scriptPubKey and no ECDH share
+|-
 | Input Eligibility
 | segwit version greater than 1 in transaction inputs with sp output
 |-
 | Input Eligibility
-| segwit version greater than 1 supplied via PSBT_IN_NON_WITNESS_UTXO with sp output
+| segwit version greater than 1 supplied via PSBT_IN_NON_WITNESS_UTXO when PSBT_OUT_SCRIPT not set for sp output
 |-
 | Input Eligibility
 | non-SIGHASH_ALL signature on input with sp output
+|-
+| Input Eligibility
+| non-SIGHASH_ALL signature on input with sp output and PSBT_IN_SIGHASH_TYPE omitted
+|-
+| Input Eligibility
+| non-SIGHASH_ALL signature on ineligible input with sp output
+|-
+| Input Eligibility
+| non-SIGHASH_ALL signature on ineligible input with sp output and PSBT_IN_SIGHASH_TYPE omitted
+|-
+| Input Eligibility
+| SIGHASH_NONE signature on taproot input with sp output
+|-
+| Input Eligibility
+| SIGHASH_NONE signature on taproot input with sp output and PSBT_IN_SIGHASH_TYPE omitted
+|-
+| Input Eligibility
+| SIGHASH_ALL|ANYONECANPAY sighash type on input with sp output
+|-
+| Input Eligibility
+| SIGHASH_DEFAULT sighash type on non-taproot input with sp output
+|-
+| Input Eligibility
+| PSBT_GLOBAL_TX_MODIFIABLE Inputs/Outputs Modifiable flags not cleared when PSBT_OUT_SCRIPT set for sp output
+|-
+| Input Eligibility
+| input signed before every sp output has PSBT_OUT_SCRIPT
 |-
 | Output Scripts
 | P2TR input with NUMS internal key cannot derive sp output
@@ -342,6 +421,9 @@ Use the provided [[bip-0375/test_runner.py|test runner]] to validate each test v
 |-
 | Output Scripts
 | k values assigned to wrong output indices with three sp outputs (same scan / spend keys)
+|-
+| Output Scripts
+| PSBT_OUT_SCRIPT set for sp output when the eligible input keys sum to the point at infinity
 |}
 
 ===Valid PSBTs===
@@ -352,6 +434,9 @@ Use the provided [[bip-0375/test_runner.py|test runner]] to validate each test v
 |-
 | Can Finalize
 | one P2PKH input single-signer
+|-
+| Can Finalize
+| one P2WPKH input with PSBT_GLOBAL_TX_MODIFIABLE omitted
 |-
 | Can Finalize
 | two inputs single-signer using global ECDH share
@@ -367,6 +452,9 @@ Use the provided [[bip-0375/test_runner.py|test runner]] to validate each test v
 |-
 | Can Finalize
 | three sp outputs (different scan keys) with multiple global ECDH shares
+|-
+| Can Finalize
+| one P2TR input signed with SIGHASH_DEFAULT
 |-
 | Can Finalize
 | one P2WPKH input / two mixed outputs - labeled sp output and BIP 32 change
@@ -387,10 +475,22 @@ Use the provided [[bip-0375/test_runner.py|test runner]] to validate each test v
 | two mixed input types - only eligible inputs contribute ECDH shares (NUMS internal key excluded)
 |-
 | Can Finalize
+| two mixed input types - only eligible inputs contribute ECDH shares (uncompressed P2PKH excluded)
+|-
+| Can Finalize
+| P2WPKH input with ineligible P2SH multisig input declaring SIGHASH_ALL
+|-
+| Can Finalize
 | three sp outputs (same scan key) - each output has distinct k value
 |-
 | Can Finalize
 | three sp outputs (same scan key) / two regular outputs - k values assigned independently of output index
+|-
+| Can Finalize
+| P2WPKH with decoy PSBT_IN_BIP32_DERIVATION before the matching key
+|-
+| Can Finalize
+| P2PKH with decoy PSBT_IN_BIP32_DERIVATION before the matching key
 |-
 | In Progress
 | two P2TR inputs, neither is signed
@@ -413,6 +513,11 @@ Use the provided [[bip-0375/test_runner.py|test runner]] to validate each test v
 
 == Changelog ==
 
+* '''0.2.0''' (2026-12-04):
+** Allow SIGHASH_DEFAULT in place of SIGHASH_ALL on taproot inputs, matching BIP352.
+** Clarify that a sighash type can be provided in PSBT_IN_SIGHASH_TYPE or in a signature.
+** Regenerate the test vectors with bip375-test-generator (v1.2.0). A task field with the expected outcome replaces the checks field.
+** Correct and extend the reference validator checks.
 * '''0.1.4''' (2026-11-10):
 ** Replace the bare OP_2 valid test vector with an In Progress vector that passes every check.
 * '''0.1.3''' (2026-09-29):
