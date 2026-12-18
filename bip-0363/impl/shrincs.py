@@ -9,6 +9,7 @@
 
 import hashlib
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Annotated, Generic, Optional, TypeVar, Union
 
 #  Helper functions
@@ -28,6 +29,7 @@ def replicate(b: int, n: int) -> bytes:
 
   return bytes([b]) * n
 
+@lru_cache(maxsize=128)
 def zeros(n: int) -> bytes:
   assert n >= 0
 
