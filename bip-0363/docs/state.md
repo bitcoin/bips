@@ -169,7 +169,11 @@ When replicating state to storage media outside the signer's direct control (e.g
 - Adversaries with read control over the media can see your current state counters, leaking information about the signer's internal operations.
 
 To mitigate these risks, the signer should use an authenticated encryption scheme[^authenc] to hide, sign, and authenticate the state uploaded to such a medium.
+When a signer uses a remote storage medium for multiple state counters, the state counters for all keys SHOULD be either:
 
+- signed/encrypted separately, by unique (per keypair) symmetric keys, OR
+- signed/encrypted as a large blob with a single symmetric key, OR
+- signed/encrypted separately, and bound to the SHRINCS keypair they belong to (e.g. with AEAD).
 
 With a fully authenticated $n$-redundancy state storage setup, as long as at least one storage medium remains secure, even an adversary who can control $n-1$ state storage media cannot cause a SHRINCS signer to use the wrong state - neither too high nor too low.
 When there is no authenticated record of exhaustion, the signer uses the highest _authentic_ counter across all $n$ redundant media. The signer authorizes a new counter only if the previous counter was authentic.
