@@ -218,4 +218,4 @@ def debug_print_vars() -> None:
             print('   ' + var_name.rjust(11, ' '), '==', pretty(var_val))
 
 if __name__ == '__main__':
-    test_vectors()
+    sys.exit(0 if test_vectors() else 1)
