@@ -228,7 +228,7 @@ The selected parameter set balances signature size, signature budget, and key-ge
 ### Why these specific parameters?
 
 The stateless parameter set specified here was selected using automated parameter-search and analysis tools.[^sl_param_tool][^sl_param_search]
-Among the candidate parameter sets meeting the targeted security level and 2<sup>40</sup> signature budget, the stateless parameter set specified here minimizes signature size subject to keeping its key-generation cost, average signing cost, and worst-case verification cost below those of SLH-DSA-SHA2-128s.
+Among the candidate parameter sets meeting the targeted security level and 2<sup>40</sup> signature budget, the stateless parameter set specified here minimizes signature size subject to keeping its key-generation cost, average signing cost, and worst-case verification cost at or below those of SLH-DSA-SHA2-128s.
 
 The stateful parameter set specified here keeps its worst-case verification cost per signature byte close to that of the stateless component.
 One way the stateful signature size could be reduced further is to increase `WOTS_C_CHAIN_BITS`, which decreases `WOTS_C_CHAIN_COUNT`.
