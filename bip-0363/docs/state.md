@@ -188,7 +188,7 @@ This lowers the risk of state reuse happening in the first place, because the nu
 If state is reused for a key pair which holds and receives no UTXOs, this likely has no meaningful economic consequence to the user.
 
 This also has a benefit for wallet performance. If a wallet can safely assume an address will only be used a few times, the program can get away with much shallower FXMSS trees, and can store much smaller state counters too.
-For example, if a wallet imposes an artificial limit of 4 stateful signatures per keypair, it only needs to generate 4 WOTS+C leaves per key, and only needs to store 2 bits of state per key.
+For example, if a wallet imposes an artificial limit of 3 stateful signatures per keypair, it only needs to generate 3 WOTS+C leaves per key, and only needs to store 2 bits of state per key: one state per signature, and a final state to record exhaustion.
 
 ### Compression
 
