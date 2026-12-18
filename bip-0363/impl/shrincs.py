@@ -26,7 +26,7 @@ def replicate(b: int, n: int) -> bytes:
   assert 0 <= b < 256
   assert n >= 0
 
-  return bytes((b for _ in range(n)))
+  return bytes([b]) * n
 
 def zeros(n: int) -> bytes:
   assert n >= 0
