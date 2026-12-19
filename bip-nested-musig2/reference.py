@@ -446,6 +446,8 @@ def sign(secnonce: bytearray, sk: bytes, session_ctx: SessionContext) -> Tuple[b
     return xbytes(R), psig
 
 def partial_sig_verify(psig: bytes, pubnonce: bytes, pk: bytes, session_ctx: SessionContext) -> bool:
+    if len(psig) != 32 or len(pubnonce) != 66 or len(pk) != 33:
+        return False
     (Q, gacc, _, b, R, e) = get_session_values(session_ctx, PlainPk(pk))
     s = int_from_bytes(psig)
     if s >= n:
@@ -463,6 +465,8 @@ def partial_sig_verify(psig: bytes, pubnonce: bytes, pk: bytes, session_ctx: Ses
 def partial_sig_agg(psigs: List[bytes], x_R: bytes, session_ctx: SessionContext = None, root_keyagg_ctx: KeyAggContext = None) -> bytes:
     s = 0
     u = len(psigs)
+    if not 0 < u < 2**32:
+        raise ValueError('The number of partial signatures must be in the range 1..2^32-1.')
     for i in range(u):
         if len(psigs[i]) != 32:
             raise InvalidContributionError(i, "psig")

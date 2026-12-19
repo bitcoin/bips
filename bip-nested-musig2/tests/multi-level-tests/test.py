@@ -429,6 +429,31 @@ def test_secret_nonce_consumption():
     check_consumed(secnonce, ctx)
 
 
+def test_partial_signature_input_lengths():
+    sk = ref.bytes_from_int(3)
+    pk = ref.individual_pk(sk)
+    msg = bytes(32)
+    # Fixed randomness is only for reproducible tests.
+    secnonce, pubnonce = ref.nonce_gen_internal(bytes(32), sk, pk, None, msg, None)
+    ctx = ref.SessionContext([ref.nonce_agg([pubnonce])], [[]], [], [], msg)
+    x_R, psig = ref.sign(secnonce, sk, ctx)
+    assert ref.partial_sig_verify(psig, pubnonce, pk, ctx)
+    for bad in (psig[1:], b'\x00' + psig):
+        assert not ref.partial_sig_verify(bad, pubnonce, pk, ctx)
+    for bad in (pubnonce[:-1], pubnonce + b'\x00'):
+        assert not ref.partial_sig_verify(psig, bad, pk, ctx)
+    for bad in (pk[:-1], pk + b'\x00'):
+        assert not ref.partial_sig_verify(psig, pubnonce, bad, ctx)
+
+    # An intermediate aggregation must contain at least one partial signature.
+    try:
+        ref.partial_sig_agg([], x_R)
+    except ValueError as error:
+        assert str(error) == 'The number of partial signatures must be in the range 1..2^32-1.'
+    else:
+        raise AssertionError('Accepted an empty partial-signature list')
+
+
 if __name__ == '__main__':
     test_key_agg()
     test_nonce_agg()
@@ -436,3 +461,4 @@ if __name__ == '__main__':
     test_sig_agg()
     test_session_nonce_validation()
     test_secret_nonce_consumption()
+    test_partial_signature_input_lengths()
