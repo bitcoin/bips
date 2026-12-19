@@ -102,10 +102,11 @@ The following BIP327 algorithms are used unchanged:
 * ''ApplyTweak''
 * ''NonceGen''
 * ''NonceAgg''
+* ''PartialSigAgg'' (for final aggregation at the root)
 
 All input requirements, failure conditions, serialization rules, and blame requirements for those algorithms apply whenever this specification invokes them.
 
-The [https://github.com/bitcoin/bips/blob/8d36efb3e056bce8ad90fa2e792645ac764e979e/bip-0327.mediawiki#session-context BIP327 Session Context] and the algorithms ''GetSessionValues'', ''GetSessionKeyAggCoeff'', ''Sign'', ''PartialSigVerify'', ''PartialSigVerifyInternal'', and ''PartialSigAgg'' are replaced by the nested versions specified below. This specification additionally defines ''NonceAggExt'' for converting the internal aggregate nonce of a nested group into the first-round nonce contribution by which that group is represented at its parent aggregation node. This specification reuses only the BIP327 algorithms explicitly identified above. This specification does not specify other BIP327 signing algorithms, including DeterministicSign, for NestedMuSig2 sessions.
+NestedMuSig2 defines its own Session Context and versions of ''GetSessionValues'', ''Sign'', and ''PartialSigVerify''. The nested ''GetSessionValues'' computes the key-aggregation coefficients directly, without a separate nested ''GetSessionKeyAggCoeff'' algorithm. The specification additionally defines ''NonceAggExt'' and ''PartialSigAggIntermediate'' for non-root aggregation nodes. Final signature aggregation at the root uses the original BIP327 ''PartialSigAgg'' with the [https://github.com/bitcoin/bips/blob/8d36efb3e056bce8ad90fa2e792645ac764e979e/bip-0327.mediawiki#session-context BIP327 Session Context] and its unchanged BIP327 internal algorithms. Other BIP327 signing algorithms, including ''DeterministicSign'', are outside the scope of this specification.
 
 As in BIP327, an algorithm instruction to ''fail'' means the algorithm terminates without producing its normal output. An instruction to ''fail and blame'' a party additionally identifies the party whose invalid protocol contribution caused the failure. This specification does not require a particular API error type or serialization for such failures.
 
@@ -115,27 +116,27 @@ The following notation is used in addition to the notation of BIP327. A signing 
 
 The symbol ''p'' denotes the order of the prime-order group in the Nested MuSig2 paper. In this specification, the corresponding scalar modulus is the secp256k1 group order ''n''. This is distinct from the BIP327 constant ''p'', which denotes the secp256k1 field size.
 
-The paper uses an abstract key-aggregation hash ''H<sub>agg</sub>'', a message-independent intermediate nonce hash ''H<sub>non</sub>'', a distinct message-dependent root nonce hash ''H̅<sub>non</sub>'', and a signature challenge hash ''H<sub>sig</sub>''. 
+The paper uses an abstract key-aggregation hash ''H<sub>agg</sub>'', a message-independent intermediate nonce hash ''H<sub>non</sub>'', a distinct message-dependent root nonce hash ''H̅<sub>non</sub>'', and a signature challenge hash ''H<sub>sig</sub>''.
 
 This specification instantiates their roles as follows:
 * Key aggregation uses the optimized BIP327 ''KeyAgg'' and ''KeyAggCoeff'' construction independently at every aggregation node.
 * The message-independent intermediate nonce hash is instantiated by ''hash<sub>NestedMuSig/aggnoncecoef</sub>''.
 * The message-dependent root nonce hash is instantiated by the unchanged BIP327 ''hash<sub>MuSig/noncecoef</sub>'' computation.
 * The signature challenge is instantiated by ''hash<sub>BIP0340/challenge</sub>''.
-* ''&Lambda;'' is the number of aggregation nodes on the path from the leaf signer to the root, with ''&Lambda; &ge; 1''. Levels are indexed ''d = 0, ..., &Lambda;−1'' from the root toward the leaf. Level ''0'' is the root aggregation node and level ''&Lambda;−1'' is the aggregation node in which the leaf signer participates directly. Thus, ''&Lambda; = 1'' represents the flat BIP327 case. Different leaves in the same signer tree can have different values of ''&Lambda;''.
+* The following notation describes the aggregation path of an individual leaf signer:
+** ''&Lambda;'' is the number of aggregation nodes on the path from the leaf signer to the root, with ''&Lambda; &ge; 1''. Levels are indexed ''d = -1, 0, ..., &Lambda;−1'' from the root toward the leaf. Level ''-1'' is the root aggregation node, and  and the leaf signer participates directly at level ''&Lambda;−1''. Thus, ''&Lambda; = 1'' represents the flat case, corresponding to BIP327 with a lexicographically sorted key list. Different leaves in the same signer tree can have different values of ''&Lambda;''.
 * The following values are defined relative to the leaf signer whose computation is being described. They are not global values associated with all nodes at a particular tree depth.
-** ''pk<sub>d</sub>'' is the 33-byte plain public key by which the signer is represented at level ''d''. At level ''&Lambda;−1'', ''pk<sub>&Lambda;−1</sub>'' is the signer's individual plain public key. For ''d < &Lambda;−1'', ''pk<sub>d</sub>'' is the plain aggregate public key of the aggregation node on the signer's path. It corresponds to ''pk<sub>1,d</sub>'' in the Nested MuSig2 paper.
-** ''T<sub>d</sub>'' is the multiset of all other participant plain public keys at level ''d'', excluding the distinguished participant occurrence represented by ''pk<sub>d</sub>''. An element of ''T<sub>d</sub>'' may represent either an individual signer or a nested signing group.<br>Duplicate public keys are permitted as in BIP327. Therefore ''T<sub>d</sub>'' may contain one or more occurrences whose 33-byte serialization is equal to ''pk<sub>d</sub>''. ''T<sub>d</sub>'' may also be empty.
-** ''L<sub>d</sub>'' is the lexicographically sorted BIP327 key list formed from exactly one distinguished occurrence of ''pk<sub>d</sub>'' together with every occurrence in ''T<sub>d</sub>''.<br>For ''d > 0'', let ''keyagg_ctx<sub>d</sub> = KeyAgg(L<sub>d</sub>)'' and ''pk<sub>d−1</sub> = GetPlainPubkey(keyagg_ctx<sub>d</sub>)''.<br>Thus, ''pk<sub>d−1</sub>'' is the 33-byte plain aggregate public key by which the level-''d'' aggregation node participates at level ''d−1''.<br>''GetPlainPubkey(KeyAgg(L<sub>0</sub>))'' is the root aggregate plain public key.
+** ''pk<sub>d</sub>'' is the 33-byte plain public key by which the signer is represented at level ''d''. At level ''&Lambda;−1'', ''pk<sub>&Lambda;−1</sub>'' is the signer's individual plain public key. For ''d < &Lambda;−1'', ''pk<sub>d</sub>'' is the plain aggregate public key of the nodes participating at level ''d+1'' on the signer's path. The aggregation node represented by ''pk<sub>d</sub>'' may be one of several aggregation nodes at level ''d+1''. It corresponds to ''pk<sub>1,d</sub>'' in the Nested MuSig2 paper.
+** ''T<sub>d</sub>'' is the multiset of all other participant plain public keys at level ''d'', excluding the distinguished participant occurrence represented by ''pk<sub>d</sub>''. An element of ''T<sub>d</sub>'' may represent either an individual signer or a nested signing group.<br>As in BIP327, the key-aggregation construction allows duplicate public keys. ''T<sub>d</sub>'' may also be empty.
+** ''L<sub>d</sub>'' is the key list obtained by applying ''KeySort'' to a list containing exactly one distinguished occurrence of ''pk<sub>d</sub>'' together with every occurrence in ''T<sub>d</sub>''.<br>For ''d > 0'', let ''keyagg_ctx<sub>d</sub> = KeyAgg(L<sub>d</sub>)'' and ''pk<sub>d−1</sub> = GetPlainPubkey(keyagg_ctx<sub>d</sub>)''.<br>Thus, ''pk<sub>d−1</sub>'' is the 33-byte plain aggregate public key by which the level-''d'' aggregation node participates at level ''d−1''.<br>''GetPlainPubkey(KeyAgg(L<sub>0</sub>))'' is the untweaked root aggregate plain public key.
 ** ''a<sub>d</sub>'' is the BIP327 key-aggregation coefficient ''a<sub>d</sub> = KeyAggCoeff(L<sub>d</sub>, pk<sub>d</sub>)''.<br>The product ''a<sub>0</sub>·a<sub>1</sub>·...·a<sub>&Lambda;−1</sub> mod n'' is the leaf signer's recursive key-aggregation coefficient.
 * ''out<sub>d</sub>'' is the 66-byte internal aggregate nonce of the aggregation node at level ''d'' on the signer's path. It is the output of BIP327 ''NonceAgg'' applied to the first-round contributions of that node's participants.<br>For ''d > 0'', ''out<sub>d</sub>'' is not itself the contribution sent to the parent node. Instead, the node is represented at level ''d−1'' by ''NonceAggExt(out<sub>d</sub>, pk<sub>d−1</sub>)''.<br>The sequence ''(out<sub>0</sub>, ..., out<sub>&Lambda;−1</sub>)'' is called the signer's '''nonce path'''.
 * For ''d = 1, ..., &Lambda;−1'', ''b<sub>d</sub> = AggNonceCoeffHash(out<sub>d</sub>, cpoint(pk<sub>d−1</sub>))'' is the message-independent intermediate nonce-binding factor defined in [[#external-nonce-aggregation|External Nonce Aggregation]]. It hashes the internal aggregate nonce followed by the 32-byte X-only encoding of the aggregate point. It is the same coefficient used by ''NonceAggExt'' when constructing the internal node's external nonce.
-* ''b<sub>0</sub>'' is the root nonce-binding factor computed according to BIP327 from ''out<sub>0</sub>'', the final root X-only aggregate public key, and the message. If root-level aggregate-key tweaks are applied, use the public key after those tweaks.<br>''b<sub>0</sub>'' is the only nonce-binding factor that commits directly to the message.
-* ''b&#780;'' is the accumulated nonce-binding factor ''b&#780; = b<sub>0</sub>·b<sub>1</sub>·...·b<sub>&Lambda;−1</sub> mod n''.<br>Because this specification uses the BIP327 two-nonce construction, ''b&#780;'' is the coefficient multiplying the leaf signer's second secret nonce in its nested partial-signature equation.
-* ''c'' is the BIP340 challenge ''c = int(hash<sub>BIP0340/challenge</sub>(xbytes(R) || xbytes(Q) || m)) mod n'', where ''Q'' is the final root aggregate public key and ''R'' is the final effective nonce point.
-* ''c&#780;'' is the accumulated challenge coefficient ''c&#780; = c·a<sub>0</sub>·a<sub>1</sub>·...·a<sub>&Lambda;−1</sub> mod n''. It is the coefficient multiplying the leaf signer's secret-key contribution.
-* Let ''out<sub>0</sub> = cbytes_ext(R<sub>1,0</sub>) || cbytes_ext(R<sub>2,0</sub>)''. Compute ''R' = R<sub>1,0</sub> + b<sub>0</sub>·R<sub>2,0</sub>''.<br>If ''R'' is the point at infinity, let ''R = G''; otherwise, let ''R = R''. This is the unchanged BIP327 root effective-nonce rule.<br>Intermediate binding factors do not appear explicitly in this root expression because they have already been incorporated into nested nonce contributions by preceding invocations of ''NonceAggExt''.
-
+* ''b<sub>0</sub>'' is the root nonce-binding factor computed according to BIP327 as ''b<sub>0</sub> = int(hash<sub>MuSig/noncecoef</sub>(out<sub>0</sub> || xbytes(Q) || m)) mod n'', where ''Q'' is the final root aggregate public key point and ''m'' is the message. If root-level aggregate-key tweaks are applied, this computation uses the aggregate public key after those tweaks.<br>''b<sub>0</sub>'' is the only nonce-binding factor that commits directly to the message.
+* ''b&#780;'' is the accumulated nonce-binding factor ''b&#780; = b<sub>0</sub>·b<sub>1</sub>·...·b<sub>&Lambda;−1</sub> mod n''.<br>Because this specification uses the BIP327 two-nonce construction, ''b&#780;'' is the coefficient multiplying the leaf signer's second secret nonce in its nested partial-signature equation, after the nonce parity adjustment specified in ''Sign''.
+* Let ''out<sub>0</sub> = cbytes_ext(R<sub>1,0</sub>) || cbytes_ext(R<sub>2,0</sub>)''. Compute ''R&prime; = R<sub>1,0</sub> + b<sub>0</sub>·R<sub>2,0</sub>''.<br>If ''R&prime;'' is the point at infinity, let ''R = G''; otherwise, let ''R = R&prime;''. This is the unchanged BIP327 root effective-nonce rule.<br>Intermediate binding factors do not appear explicitly in this root expression because they have already been incorporated into nested nonce contributions by preceding invocations of ''NonceAggExt''.
+* ''c'' is the BIP340 challenge ''c = int(hash<sub>BIP0340/challenge</sub>(xbytes(R) || xbytes(Q) || m)) mod n'', where ''Q'' is the final root aggregate public key point and ''R'' is the final effective nonce point.
+* ''c&#780;'' is the accumulated challenge coefficient ''c&#780; = c·a<sub>0</sub>·a<sub>1</sub>·...·a<sub>&Lambda;−1</sub> mod n''. It is the coefficient multiplying the leaf signer's secret-key contribution, subject to the key parity and tweaking adjustments specified in ''Sign''.
 
 ===Tagged Hashes===
 
@@ -274,7 +275,11 @@ For the BIP327 two-nonce instantiation, only the second internal aggregate nonce
 
 ====Points at Infinity====
 
-An internal aggregate nonce produced by BIP327 ''NonceAgg'' may contain the point at infinity, represented by 33 zero bytes using ''cbytes_ext''. Accordingly, ''NonceAggExt'' parses the two components of its input using ''cpoint_ext''. An external nonce, however, is used as an ordinary participant nonce in the parent's unchanged BIP327 ''NonceAgg'' invocation. Its two components must therefore be ordinary finite compressed points. Consequently, ''NonceAggExt'' fails if either of its output components would be the point at infinity. It MUST NOT replace an infinite component with ''G'' or any other point. The scalar ''b'' MUST NOT be replaced with a nonzero value when the tagged hash yields ''b = 0''. If ''b = 0'' causes an external nonce component to be the point at infinity, ''NonceAggExt'' fails. For honestly generated session values, such events occur only with negligible probability. This non-root behavior is distinct from BIP327 root nonce processing. At the root, ''out<sub>0</sub>'' remains an aggregate nonce and its components are parsed using ''cpoint_ext''. After computing ''R' = R<sub>1,0</sub> + b<sub>0</sub>⋅R<sub>2,0</sub>'', the unchanged BIP327 rule applies: if ''R''' is the point at infinity, the final effective nonce is set to ''R = G''.
+An internal aggregate nonce produced by BIP327 ''NonceAgg'' may contain the point at infinity, represented by 33 zero bytes using ''cbytes_ext''. Accordingly, ''NonceAggExt'' parses the two components of its input using ''cpoint_ext''. An external nonce, however, is used as an ordinary participant nonce in the parent's unchanged BIP327 ''NonceAgg'' invocation. Its two components MUST therefore be finite compressed points.
+
+Consequently, ''NonceAggExt'' fails if either of its output components would be the point at infinity. It MUST NOT replace an infinite component with ''G'' or any other point. The scalar ''b'' MUST NOT be replaced with a nonzero value when the tagged hash yields ''b = 0''. In this case, ''R<sub>2</sub>'' is the point at infinity and ''NonceAggExt'' fails. With honest nonce generation and aggregation, and modeling the tagged hash as a random oracle, such events occur only with negligible probability.
+
+This non-root behavior is distinct from BIP327 root nonce processing. At the root, ''out<sub>0</sub>'' remains an aggregate nonce and its components are parsed using ''cpoint_ext''. After computing ''R&prime; = R<sub>1,0</sub> + b<sub>0</sub>⋅R<sub>2,0</sub>'', the unchanged BIP327 rule applies: if ''R&prime;'' is the point at infinity, let ''R = G''; otherwise, let ''R = R&prime;''.
 
 ===Session Context===
 
@@ -295,50 +300,54 @@ This specification does not require a leaf signer to possess every individual pu
 
 The internal algorithm ''GetSessionValues'' derives the public values required to produce and verify a leaf signer's partial signature. It reconstructs the key-aggregation nodes on the signer's path from the leaf toward the root, derives the corresponding key-aggregation and intermediate nonce-binding coefficients, applies any root-level aggregate-key tweaks, and computes the root BIP327 nonce coefficient and BIP340 challenge.
 
-For a signer with ''Λ'' aggregation levels, the algorithm derives the accumulated nonce-binding coefficient ''b̌ = b<sub>0</sub>·b<sub>1</sub>·...·b<sub>Λ−1</sub> mod n'' and the accumulated challenge coefficient ''č = c·a<sub>0</sub>·a<sub>1</sub>·...·a<sub>Λ−1</sub> mod n''.
+The same algorithm is used when verifying the partial signature of a nested aggregation node, using the node's aggregate plain public key and the corresponding truncated Session Context.
+
+For a signer with ''&Lambda;'' aggregation levels, the algorithm derives the accumulated nonce-binding coefficient ''b&#780; = b<sub>0</sub>·b<sub>1</sub>·...·b<sub>&Lambda;−1</sub> mod n'' and the accumulated challenge coefficient ''c&#780; = c·a<sub>0</sub>·a<sub>1</sub>·...·a<sub>&Lambda;−1</sub> mod n''.
 
 Internal Algorithm ''GetSessionValues(session_ctx, pk)'':
 * Inputs:
-  ** ''session_ctx'': a Session Context as defined above.
-  ** ''pk'': the leaf signer's 33-byte BIP327 plain public key.
+** ''session_ctx'': a Session Context as defined above.
+** ''pk'': the 33-byte BIP327 plain public key representing the participant at the last aggregation level of the supplied Session Context.
 * Let ''(nonce_path, cosigner_key_path, tweak<sub>1..v</sub>, is_xonly_t<sub>1..v</sub>, m) = session_ctx''.
-* Let ''Λ = len(cosigner_key_path)''.
-* ''Fail'' if ''Λ < 1''.
-* ''Fail'' if ''len(nonce_path) ≠ Λ''.
-* ''Fail'' if ''len(tweak<sub>1..v</sub>) ≠ len(is_xonly_t<sub>1..v</sub>)''.
-* ''Fail'' if ''len(pk) ≠ 33''.
-* For ''d = 0, ..., Λ−1'':
-** ''Fail'' if ''len(nonce_path[d]) ≠ 66''.
-** Let ''R'<sub>1,d</sub> = cpoint_ext(nonce_path[d][0:33])'', ''R'<sub>2,d</sub> = cpoint_ext(nonce_path[d][33:66])''; fail if that fails and blame the level-''d'' nonce aggregator for invalid aggnonce.
-* Let ''pk<sub>Λ−1</sub> = pk''.
-* Let ''L<sub>Λ−1</sub> = KeySort({pk<sub>Λ−1</sub>} ⊎ T<sub>Λ−1</sub>)'', where ⊎ denotes multiset union and inserts exactly one distinguished occurrence of ''pk<sub>Λ−1</sub>''.
-* Let ''a<sub>Λ−1</sub> = KeyAggCoeff(L<sub>Λ−1</sub>, pk<sub>Λ−1</sub>)''.
-* Let ''keyagg_ctx = KeyAgg(L<sub>Λ−1</sub>)''; fail if ''KeyAgg'' fails according to BIP327.
-* For ''d = Λ−2, ..., 0'':
+* Let ''&Lambda; = len(cosigner_key_path)''.
+* Fail if ''&Lambda; < 1''.
+* Fail if ''len(nonce_path) ≠ &Lambda;''.
+* Let ''v = len(tweak<sub>1..v</sub>)''.
+* Fail if ''v ≥ 2<sup>32</sup>''.
+* Fail if ''v ≠ len(is_xonly_t<sub>1..v</sub>)''.
+* Fail if ''len(pk) ≠ 33''.
+* Let ''(T<sub>0</sub>, ..., T<sub>&Lambda;−1</sub>) = cosigner_key_path''.
+* For ''d = 0, ..., &Lambda;−1'':
+** Fail if ''len(T<sub>d</sub>) + 1 ≥ 2<sup>32</sup>''.
+** Fail if ''len(nonce_path[d]) ≠ 66''.
+** Let ''R<sub>1,d</sub> = cpoint_ext(nonce_path[d][0:33])'', ''R<sub>2,d</sub> = cpoint_ext(nonce_path[d][33:66])''; fail if that fails and blame the level-''d'' nonce aggregator for invalid aggnonce.
+* Let ''pk<sub>&Lambda;−1</sub> = pk''.
+* Let ''L<sub>&Lambda;−1</sub> = KeySort({pk<sub>&Lambda;−1</sub>} ⊎ T<sub>&Lambda;−1</sub>)'', where ⊎ denotes multiset union and inserts exactly one distinguished occurrence of ''pk<sub>&Lambda;−1</sub>''.
+* Let ''keyagg_ctx = KeyAgg(L<sub>&Lambda;−1</sub>)''; fail if ''KeyAgg'' fails according to BIP327.
+* Let ''a<sub>&Lambda;−1</sub> = KeyAggCoeff(L<sub>&Lambda;−1</sub>, pk<sub>&Lambda;−1</sub>)''.
+* For ''d = &Lambda;−2, ..., 0'' in descending order:
 ** Let ''pk<sub>d</sub> = GetPlainPubkey(keyagg_ctx)''.
 ** Let ''b<sub>d+1</sub> = AggNonceCoeffHash(nonce_path[d+1], cpoint(pk<sub>d</sub>))''.
-** ''Fail'' if ''R'<sub>1,d+1</sub>'' is the point at infinity.
-** Let ''R<sub>2,ext</sub> = b<sub>d+1</sub>⋅R'<sub>2,d+1</sub>''.
-** ''Fail'' if ''R<sub>2,ext</sub>'' is the point at infinity.
+** Fail if ''R<sub>1,d+1</sub>'' is the point at infinity.
+** Let ''R<sub>2,ext</sub> = b<sub>d+1</sub>⋅R<sub>2,d+1</sub>''.
+** Fail if ''R<sub>2,ext</sub>'' is the point at infinity.
 ** Let ''L<sub>d</sub> = KeySort({pk<sub>d</sub>} ⊎ T<sub>d</sub>)''.
-** Let ''a<sub>d</sub> = KeyAggCoeff(L<sub>d</sub>, pk<sub>d</sub>)''.
 ** Let ''keyagg_ctx = KeyAgg(L<sub>d</sub>)''; fail if ''KeyAgg'' fails according to BIP327.
+** Let ''a<sub>d</sub> = KeyAggCoeff(L<sub>d</sub>, pk<sub>d</sub>)''.
 * For ''i = 1, ..., v'':
 ** Let ''keyagg_ctx = ApplyTweak(keyagg_ctx, tweak<sub>i</sub>, is_xonly_t<sub>i</sub>)''; fail if ''ApplyTweak'' fails according to BIP327.
 * Let ''(Q, gacc, tacc) = keyagg_ctx''.
 * Let ''b<sub>0</sub> = int(hash<sub>MuSig/noncecoef</sub>(nonce_path[0] || xbytes(Q) || m)) mod n''.
-* Let ''R'<sub>1</sub> = cpoint_ext(nonce_path[0][0:33])''; if that fails, fail.
-* Let ''R'<sub>2</sub> = cpoint_ext(nonce_path[0][33:66])''; if that fails, fail.
-* Let ''R = R'<sub>1</sub> + b<sub>0</sub>⋅R'<sub>2</sub>''.
-* If '''R'' is the point at infinity, let ''R = G''. Otherwise, let ''R = R'''.
-* Let ''b̌ = b<sub>0</sub>·b<sub>1</sub>·...·b<sub>Λ−1</sub> mod n''.
+* Let ''R&prime; = R<sub>1,0</sub> + b<sub>0</sub>⋅R<sub>2,0</sub>''.
+* If ''R&prime;'' is the point at infinity, let ''R = G''; otherwise, let ''R = R&prime;''.
+* Let ''b&#780; = b<sub>0</sub>·b<sub>1</sub>·...·b<sub>&Lambda;−1</sub> mod n''.
 * Let ''c = int(hash<sub>BIP0340/challenge</sub>(xbytes(R) || xbytes(Q) || m)) mod n''.
-* Let ''č = c·a<sub>0</sub>·a<sub>1</sub>·...·a<sub>Λ−1</sub> mod n''.
-* Return ''(Q, gacc, tacc, b̌, R, č)''.
+* Let ''c&#780; = c·a<sub>0</sub>·a<sub>1</sub>·...·a<sub>&Lambda;−1</sub> mod n''.
+* Return ''(Q, gacc, tacc, b&#780;, R, c&#780;)''.
 
-For ''Λ = 1'', no intermediate nonce-binding coefficient is computed. The sole key-aggregation happens at level-''0'', whose output is the root aggregate public key at level''−1''. The root aggregate public key itself is not represented in ''cosigner_key_path''. For the same sorted level-''0'' public-key list, root tweak sequence, aggregate nonce, and message, the values ''Q'', ''gacc'', ''tacc'', ''b<sub>0</sub>'', ''R'', and ''c'' are the corresponding BIP327 session values. In this case, ''b̌ = b<sub>0</sub>'' and ''č = c·a<sub>0</sub>''.
+For ''&Lambda; = 1'', no intermediate nonce-binding coefficient is computed. Key aggregation is performed only at level ''0'', producing the root aggregate public key. The root aggregate public key itself is not represented in ''cosigner_key_path''. For the same sorted level-''0'' public-key list, root tweak sequence, tweak modes, aggregate nonce, and message, the values ''Q'', ''gacc'', ''tacc'', ''b<sub>0</sub>'', ''R'', and ''c'' are the corresponding BIP327 session values. In this case, ''b&#780; = b<sub>0</sub>'' and ''c&#780; = c·a<sub>0</sub>''.
 
-We retain both ''c'' and ''č'' because they serve different roles. Leaf partial signing and leaf partial-signature verification use ''č'', which includes every key-aggregation coefficient on the leaf's path. Final root-level tweak aggregation uses the ordinary challenge ''c'', because BIP327's root tweak contribution is proportional to ''c·gacc·tacc'' and is not multiplied by the recursive leaf key-aggregation coefficients.
+Leaf partial signing and partial-signature verification use ''c&#780;'', which includes every key-aggregation coefficient on the participant's path. Final root-level partial-signature aggregation uses the ordinary challenge ''c'', computed independently by BIP327 ''PartialSigAgg''. The root tweak contribution ''c·g·tacc mod n'', where ''g'' is determined by the parity of ''Q'', is not multiplied by the recursive key-aggregation coefficients.
 
 ====Partial Signing====
 
@@ -350,24 +359,24 @@ Algorithm ''Sign(secnonce, sk, session_ctx)'':
 ** ''sk'': the signer's 32-byte secret signing key.
 ** ''session_ctx'': the signer's Session Context.
 * ''Fail'' if the supplied ''secnonce'' does not have the representation required by this specification or the implementation's equivalent opaque secret-nonce representation.
-* Copy from ''secnonce'': ''k'<sub>1</sub>'', ''k'<sub>2</sub>'', and ''pk' ''. For the 97-byte reference representation, ''k'<sub>1</sub> = int(secnonce[0:32])'', ''k'<sub>2</sub> = int(secnonce[32:64])'', and ''pk' = secnonce[64:97]''.
+* Copy from ''secnonce'': ''k&prime;<sub>1</sub>'', ''k&prime;<sub>2</sub>'', and ''pk&prime;''. For the 97-byte reference representation, ''k&prime;<sub>1</sub> = int(secnonce[0:32])'', ''k&prime;<sub>2</sub> = int(secnonce[32:64])'', and ''pk&prime; = secnonce[64:97]''.
 * The secret nonce MUST now be marked consumed before performing any remaining operation that can fail. It MUST NOT be supplied to another invocation of ''Sign'', regardless of whether this invocation subsequently succeeds or fails. Implementations SHOULD securely erase the copied secret nonce scalars from persistent nonce state or use an API that consumes an opaque secret-nonce object.
-* ''Fail'' if ''len(sk) ≠ 32''.
-* ''Fail'' if ''k'<sub>i</sub> = 0'' or ''k'<sub>i</sub> ≥ n'' for ''i = 1, 2''.
+* Fail if ''len(sk) ≠ 32''.
+* Fail if ''k&prime;<sub>i</sub> = 0'' or ''k&prime;<sub>i</sub> ≥ n'' for ''i = 1, 2''.
 * Let ''pk = IndividualPubkey(sk)''; fail if that fails.
-* ''Fail'' if ''pk ≠ pk' ''.
-* Let ''(Q, gacc, _, b̌, R, _, č) = GetSessionValues(session_ctx, pk)''; fail if that fails.
-* If ''has_even_y(R)'', let ''k<sub>i</sub> = k'<sub>i</sub>'' for ''i = 1, 2''. Otherwise, let ''k<sub>i</sub> = n − k'<sub>i</sub>'' for ''i = 1, 2''.
-* Let ''d' = int(sk)''. ''IndividualPubkey(sk)'' has already established that ''0 < d' < n''.
+* Fail if ''pk ≠ pk&prime;''.
+* Let ''(Q, gacc, _, b&#780;, R, c&#780;) = GetSessionValues(session_ctx, pk)''; fail if that fails.
+* If ''has_even_y(R)'', let ''k<sub>i</sub> = k&prime;<sub>i</sub>'' for ''i = 1, 2''. Otherwise, let ''k<sub>i</sub> = n − k&prime;<sub>i</sub>'' for ''i = 1, 2''.
+* Let ''d&prime; = int(sk)''. ''IndividualPubkey(sk)'' has already established that ''0 < d&prime; < n''.
 * Let ''g = 1'' if ''has_even_y(Q)'', and otherwise let ''g = −1 mod n''.
-* Let ''d = g·gacc·d' mod n''.
-* Let ''s = k<sub>1</sub> + b̌·k<sub>2</sub> + č·d mod n''.
+* Let ''d = g·gacc·d&prime; mod n''.
+* Let ''s = k<sub>1</sub> + b&#780;·k<sub>2</sub> + c&#780;·d mod n''.
 * Let ''psig = bytes(32, s)''.
-* Let ''pubnonce = cbytes(k'<sub>1</sub>⋅G) || cbytes(k'<sub>2</sub>⋅G)''.
-* Run ''PartialSigVerifyInternal(psig, pubnonce, pk, session_ctx)''. If it fails, fail.
+* Let ''pubnonce = cbytes(k&prime;<sub>1</sub>⋅G) || cbytes(k&prime;<sub>2</sub>⋅G)''.
+* If ''PartialSigVerify(psig, pubnonce, pk, session_ctx)'' returns failure, fail.
 * Return the 32-byte partial signature ''psig''.
 
-The second-round contribution of a leaf signer is only ''psig''. The effective root aggregate nonce ''R'' is public and is deterministically reconstructed from the Session Context by signers, partial-signature verifiers, and the root aggregator. The internal partial-signature verification step is part of the signing algorithm. It detects inconsistent session state or an incorrect local signing computation before releasing a partial signature.
+The second-round contribution of a leaf signer is only ''psig''. The effective root aggregate nonce ''R'' is public and is deterministically reconstructed from the Session Context by signers, partial-signature verifiers, and the root aggregator. The partial-signature verification step is part of the signing algorithm and can detect an incorrect local signing computation before releasing a partial signature. It does not establish that every participant is using a consistent signing session.
 
 ===Partial Signature Verification===
 
@@ -385,6 +394,8 @@ For a nested aggregation node at level ''d > 0'':
 
 More precisely, the truncated Session Context contains ''nonce_path = (out<sub>0</sub>, ..., out<sub>d−1</sub>)'' and ''cosigner_key_path = (T<sub>0</sub>, ..., T<sub>d−1</sub>)'', together with the same root tweak sequence, tweak modes, and message as the complete signing session. In ''T<sub>d−1</sub>'', the participant occurrence represented by ''pk<sub>d−1</sub>'' is excluded as required by the Session Context definition.
 
+A verifier can construct this truncated Session Context directly without knowledge of the nested subgroup's internal structure or the complete Session Context of any of its leaf signers.
+
 Algorithm ''PartialSigVerify(psig, pubnonce, pk, session_ctx)'':
 * Inputs:
 ** ''psig'': the participant's 32-byte partial signature.
@@ -394,20 +405,24 @@ Algorithm ''PartialSigVerify(psig, pubnonce, pk, session_ctx)'':
 * Return failure if ''len(psig) ≠ 32''.
 * Return failure if ''len(pubnonce) ≠ 66''.
 * Return failure if ''len(pk) ≠ 33''.
-* Let ''(Q, gacc, _, b̌, R, _, č) = GetSessionValues(session_ctx, pk)''; return failure if that fails.
+* Let ''(Q, gacc, _, b&#780;, R, c&#780;) = GetSessionValues(session_ctx, pk)''; return failure if that fails.
 * Let ''s = int(psig)''. Return failure if ''s ≥ n''.
 * Let ''R<sub>*,1</sub> = cpoint(pubnonce[0:33])''; return failure if that fails.
 * Let ''R<sub>*,2</sub> = cpoint(pubnonce[33:66])''; return failure if that fails.
-* Let ''Ř' = R<sub>*,1</sub> + b̌⋅R<sub>*,2</sub>''.
-* If ''has_even_y(R)'', let ''Ř = Ř' ''. Otherwise, let ''Ř = −Ř' ''.
+* Let ''R&#780;&prime; = R<sub>*,1</sub> + b&#780;⋅R<sub>*,2</sub>''.
+* If ''has_even_y(R)'', let ''R&#780; = R&#780;&prime;''; otherwise, let ''R&#780; = −R&#780;&prime;''.
 * Let ''P = cpoint(pk)''. Return failure if that fails.
 * Let ''g = 1'' if ''has_even_y(Q)'', and otherwise let ''g = −1 mod n''.
-* Let ''g' = g·gacc mod n''.
-* Return success if and only if ''s⋅G = Ř + (č·g' mod n)⋅P''.
+* Let ''g&prime; = g·gacc mod n''.
+* Return success if and only if ''s⋅G = R&#780; + (c&#780;·g&prime; mod n)⋅P''.
 
-For an individual leaf signer, this equation follows directly from the ''Sign'' algorithm: ''s = k<sub>1</sub> + b̌·k<sub>2</sub> + č·g·gacc·d' mod n''. For a nested aggregation node, the equation follows recursively. Assume that the required participant contributions at the node satisfy their respective verification equations. Adding those equations combines their nonce terms according to the node's ''NonceAgg'' result and combines their public-key terms according to the node's BIP327 ''KeyAgg'' equation. The node's ''NonceAggExt'' invocation applies the node's intermediate nonce-binding factor to the second aggregate nonce component. Therefore, the scalar sum of the participant partial signatures satisfies the same verification equation under the node's aggregate plain public key and external nonce when evaluated using the Session Context truncated at the node's parent.
+For an individual leaf signer, this equation follows directly from the ''Sign'' algorithm: ''s = k<sub>1</sub> + b&#780;·k<sub>2</sub> + c&#780;·g·gacc·d&prime; mod n''. For a nested aggregation node, the equation follows recursively.
 
-This recursive property lets an aggregate signing node be treated by its parent like a single signing participant. As in BIP327, partial-signature verification exists primarily to identify disruptive participants. A partial signature is not a standalone signature and successful partial-signature verification MUST NOT be interpreted as proof of knowledge or possession of the secret key corresponding to ''pk''. If identifiable aborts are not required, an application MAY omit verification of received partial signatures before aggregation. Implementations SHOULD nevertheless perform the self-verification required by ''Sign'' before releasing locally generated partial signatures.
+Assume that all required participant contributions at the node belong to the same consistent signing session and satisfy their respective verification equations. Adding those equations combines their nonce terms according to the node's ''NonceAgg'' result and combines their public-key terms according to the node's BIP327 ''KeyAgg'' equation. The node's ''NonceAggExt'' invocation applies the node's intermediate nonce-binding factor to the second aggregate nonce component. Therefore, the scalar sum of the participant partial signatures satisfies the same verification equation under the node's aggregate plain public key and external nonce when evaluated using the Session Context truncated at the node's parent.
+
+This recursive property allows a nested aggregation node to be treated by its parent as a single signing participant. As in BIP327, partial-signature verification exists primarily to identify disruptive participants. A partial signature is not a standalone signature, and successful partial-signature verification MUST NOT be interpreted as proof of knowledge or possession of the secret key corresponding to ''pk''.
+
+If identifiable aborts are not required, an application MAY omit verification of received partial signatures before aggregation. This optionality does not apply to the self-verification step of ''Sign'', which MUST be performed before releasing locally generated partial signatures.
 
 ===Partial Signature Aggregation===
 
@@ -444,7 +459,13 @@ At the root, each root-level participant is represented by:
 * one 66-byte BIP327-compatible participant public nonce; and
 * one 32-byte partial signature.
 
-For a direct leaf participant, these are its individual public key, ''NonceGen'' public nonce, and leaf partial signature. For a nested participant, these are its aggregate plain public key, external nonce, and intermediate aggregate partial signature. Let ''L<sub>0</sub>'' be the sorted root participant public-key list, and let ''out<sub>0</sub>'' be the root internal aggregate nonce previously computed from the corresponding root-level participant nonce contributions. Construct the ordinary BIP327 Session Context ''root_session_ctx = (out<sub>0</sub>, len(L<sub>0</sub>), L<sub>0</sub>, v, tweak<sub>1..v</sub>, is_xonly_t<sub>1..v</sub>, m)''. The root aggregator MUST supply exactly one 32-byte partial signature for every participant occurrence in ''L<sub>0</sub>''. Final signature aggregation is performed by invoking the BIP327 algorithm ''PartialSigAgg'' unchanged with the root-level partial signatures and ''root_session_ctx''.
+For a direct leaf participant, these are its individual public key, ''NonceGen'' public nonce, and leaf partial signature. For a nested participant, these are its aggregate plain public key, external nonce, and intermediate aggregate partial signature.
+
+Let ''L<sub>0</sub>'' be the sorted root participant public-key list, and let ''out<sub>0</sub>'' be the root internal aggregate nonce previously computed from the corresponding root-level participant nonce contributions. Construct the ordinary BIP327 Session Context ''root_session_ctx = (out<sub>0</sub>, len(L<sub>0</sub>), L<sub>0</sub>, v, tweak<sub>1..v</sub>, is_xonly_t<sub>1..v</sub>, m)''.
+
+The root aggregator MUST supply exactly one 32-byte partial signature for every participant occurrence in ''L<sub>0</sub>''. An aggregator that requires identifiable aborts SHOULD verify the root-level participant contributions using ''PartialSigVerify'' before final signature aggregation.
+
+Final signature aggregation is performed by invoking the BIP327 algorithm ''PartialSigAgg'' unchanged with the root-level partial signatures and ''root_session_ctx''.
 
 In particular, BIP327 ''PartialSigAgg'':
 * derives the final tweaked root KeyAgg Context;
@@ -455,8 +476,9 @@ In particular, BIP327 ''PartialSigAgg'':
 * adds the root tweak contribution ''c·g·tacc mod n'' exactly once; and
 * returns the 64-byte signature ''xbytes(R) || bytes(32, s)''.
 
-No additional NestedMuSig2-specific scalar or tweak term is added during root aggregation. Provided that the root-level contributions are generated from one consistent signing session and all intermediate aggregations follow this specification, the output is an ordinary BIP340 signature under ''GetXonlyPubkey(keyagg_ctx<sub>root</sub>)'' for message ''m''. An implementation SHOULD verify the completed signature using ordinary BIP340 verification before releasing or relying on it.
+No additional NestedMuSig2-specific scalar or tweak term is added during root aggregation. When all participant contributions satisfy their respective verification equations for one consistent signing session, and the root effective nonce before applying the point-at-infinity rule is not the point at infinity, the resulting signature is a valid BIP340 signature under ''GetXonlyPubkey(keyagg_ctx<sub>root</sub>)'' for message ''m''.
 
+An implementation SHOULD verify the completed signature using ordinary BIP340 verification before releasing it. The completed signature MUST NOT be accepted as valid unless BIP340 verification succeeds.
 
 ==Rationale==
 
@@ -610,7 +632,7 @@ The reference Session Context represents ''(nonce_path, cosigner_key_path, tweak
 
 ===Session-Value Computation===
 
-''GetSessionValues'' SHOULD expose or make testable the intermediate values required by the NestedMuSig2 test vectors, including:
+''GetSessionValues'' SHOULD expose or otherwise make testable the intermediate values required by the NestedMuSig2 test vectors, including:
 * reconstructed ''pk<sub>d</sub>'' values;
 * sorted ''L<sub>d</sub>'' lists;
 * key-aggregation coefficients ''a<sub>d</sub>'';
@@ -620,14 +642,20 @@ The reference Session Context represents ''(nonce_path, cosigner_key_path, tweak
 * ''gacc'' and ''tacc'';
 * effective nonce ''R'';
 * ordinary BIP340 challenge ''c'';
-* accumulated binding coefficient ''b̌''; and
-* accumulated challenge coefficient ''č''.
+* accumulated binding coefficient ''b&#780;''; and
+* accumulated challenge coefficient ''c&#780;''.
 
-The implementation MUST retain ''c'' and ''č'' as distinct values. The former is required for final root tweak aggregation, while the latter is used for recursive partial signing and partial-signature verification.
+The ordinary challenge ''c'' and accumulated challenge coefficient ''c&#780;'' serve distinct purposes. Recursive partial signing and partial-signature verification use ''c&#780;'', while final root aggregation computes and uses the ordinary challenge ''c'' according to BIP327.
+
+The reference ''GetSessionValues'' function returns the six values specified in the Signing section. Additional intermediate values may be made available through test helpers.
 
 ===Partial Signatures===
 
-The reference ''Sign'' function returns only the 32-byte partial signature specified by this BIP. ''PartialSigVerify'' accepts one participant public nonce, one participant plain public key, one partial signature, and the Session Context corresponding to that participant's position. This specification does not require a separate nested ''PartialSigVerifyInternal'' API. ''PartialSigAggIntermediate'' implements intermediate subgroup aggregation and performs the scalar aggregation defined above. At the root, the reference implementation MUST use the BIP327 final partial-signature aggregation computation, including the root tweak contribution, without adding any additional NestedMuSig2-specific scalar term.
+The reference ''Sign'' function returns only the 32-byte partial signature specified by this BIP. ''PartialSigVerify'' accepts a participant's partial signature, public nonce, plain public key, and the Session Context corresponding to that participant's position.
+
+This specification does not require a separate nested ''PartialSigVerifyInternal'' API.
+
+''PartialSigAggIntermediate'' implements intermediate subgroup aggregation and performs the scalar aggregation defined above. At the root, the reference implementation MUST use the BIP327 final partial-signature aggregation computation, including the root tweak contribution, without adding any additional NestedMuSig2-specific scalar term.
 
 ===BIP340 Verification===
 
@@ -805,15 +833,19 @@ Implementations supporting root tweaks SHOULD include interoperability tests cov
 
 ===Point-at-Infinity Handling===
 
-Exceptional-point behavior MUST be implemented exactly as specified. Internal aggregate nonce components may be the point at infinity and are encoded using BIP327 ''cbytes_ext''. External nonce components, however, are consumed by the parent's BIP327 ''NonceAgg'' as participant nonce points and MUST therefore must not be infinite or ''G''.
+Exceptional-point behavior MUST be implemented exactly as specified. Internal aggregate nonce components may be the point at infinity and are encoded using BIP327 ''cbytes_ext''. External nonce components, however, are consumed by the parent's BIP327 ''NonceAgg'' as participant nonce points and MUST therefore be finite.
 
 Consequently:
 * ''NonceAggExt'' MUST fail if an external nonce component would be infinity;
 * an intermediate binding scalar equal to zero MUST NOT be replaced by another scalar;
 * an infinite external component MUST NOT be replaced by ''G'' or another point; and
-* only root effective-nonce processing applies BIP327's rule that substitutes ''G'' if the final effective aggregate nonce is infinity.
+* only root effective-nonce processing applies BIP327's rule that substitutes ''G'' if the computed effective aggregate nonce is infinity.
 
-Although these events occur only with negligible probability for honestly generated values, malformed attacker-controlled inputs MUST be handled without crashes, assertion failures, memory-safety violations, or undefined behavior.
+This restriction does not prohibit a legitimately computed external nonce component equal to ''G''.
+
+With honest nonce generation and aggregation, and modeling the relevant tagged hashes as random oracles, exceptional nonce events occur only with negligible probability.
+
+Production implementations MUST handle malformed attacker-controlled inputs through the specified failure behavior without crashes, assertion failures, memory-safety violations, or undefined behavior.
 
 ===Privacy of Nested Structure===
 
