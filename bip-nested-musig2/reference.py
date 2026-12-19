@@ -347,6 +347,8 @@ def apply_tweaks(keyagg_ctx: KeyAggContext, tweaks: List[bytes], is_xonly: List[
     if len(tweaks) != len(is_xonly):
         raise ValueError('The `tweaks` and `is_xonly` arrays must have the same length.')
     v = len(tweaks)
+    if v >= 2**32:
+        raise ValueError('The number of tweaks must be less than 2^32.')
     for i in range(v):
         keyagg_ctx = apply_tweak(keyagg_ctx, tweaks[i], is_xonly[i])
     return keyagg_ctx
@@ -359,8 +361,16 @@ def get_session_values(session_ctx: SessionContext, pk: PlainPk) -> Tuple[Point,
     depth = len(pk_tree)
     if depth == 0 or len(nonce_path) != depth:
         raise ValueError('Nonce and key paths must have the same nonzero length.')
+    if len(tweaks) >= 2**32:
+        raise ValueError('The number of tweaks must be less than 2^32.')
+    if len(tweaks) != len(is_xonly):
+        raise ValueError('The `tweaks` and `is_xonly` arrays must have the same length.')
+    if len(pk) != 33:
+        raise ValueError('The public key must be a 33-byte array.')
     nonce_points = []
     for d, aggnonce in enumerate(nonce_path):
+        if len(pk_tree[d]) + 1 >= 2**32:
+            raise ValueError('The number of participant keys must be in the range 1..2^32-1.')
         try:
             if len(aggnonce) != 66:
                 raise ValueError('The aggregate nonce must be a 66-byte array.')
@@ -370,8 +380,9 @@ def get_session_values(session_ctx: SessionContext, pk: PlainPk) -> Tuple[Point,
             raise InvalidContributionError(d, "aggnonce")
     pk_d_1 = pk # pk suffix d - 1
     L_d_1 = key_sort([pk_d_1] + pk_tree[depth - 1]) # L suffix d - 1
+    keyagg_ctx = key_agg(L_d_1)
     a_d_1 = key_agg_coeff(L_d_1, pk_d_1) # a suffix d - 1
-    pk_parent = key_agg(L_d_1).Q # pk suffix d - 2
+    pk_parent = keyagg_ctx.Q # pk suffix d - 2
     b_path = []
     a_path = [a_d_1]
     for d in range(depth-2, -1, -1):
@@ -382,15 +393,14 @@ def get_session_values(session_ctx: SessionContext, pk: PlainPk) -> Tuple[Point,
         b_path.append(b_d)
         pk_parent_bytes = PlainPk(cbytes(pk_parent))
         L_d_1 = key_sort([pk_parent_bytes] + pk_tree[d])
+        keyagg_ctx = key_agg(L_d_1)
         a_path.append(key_agg_coeff(L_d_1, pk_parent_bytes))
-        pk_parent = key_agg(L_d_1).Q
+        pk_parent = keyagg_ctx.Q
 
     assert len(b_path) == len(a_path) - 1
 
-    root_agg_key_ctx = key_agg(L_d_1)
-    assert pk_parent == root_agg_key_ctx.Q
     aggnonce = nonce_path[0]
-    Q, gacc, tacc = apply_tweaks(root_agg_key_ctx, tweaks, is_xonly)
+    Q, gacc, tacc = apply_tweaks(keyagg_ctx, tweaks, is_xonly)
     b = int_from_bytes(tagged_hash('MuSig/noncecoef', aggnonce + xbytes(Q) + msg)) % n
     R_1, R_2 = nonce_points[0]
     R_ = point_add(R_1, point_mul(R_2, b))

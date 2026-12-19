@@ -331,6 +331,41 @@ def test_sig_agg():
 
 
 
+def test_session_context_inputs():
+    pk = ref.PlainPk(ref.cbytes(ref.G))
+    aggnonce = pk + pk
+    msg = bytes(32)
+
+    # Test count limits without allocating billions of entries.
+    class OversizedList(list):
+        def __init__(self, count):
+            self.count = count
+
+        def __len__(self):
+            return self.count
+
+    too_many_tweaks = OversizedList(2**32)
+    too_many_cosigners = OversizedList(2**32 - 1)
+    valid_ctx = ref.SessionContext([aggnonce], [[]], [], [], msg)
+    cases = [
+        (valid_ctx, pk[1:], 'The public key must be a 33-byte array.'),
+        (valid_ctx, pk + b'\x00', 'The public key must be a 33-byte array.'),
+        (valid_ctx._replace(is_xonly=[True]), pk,
+         'The `tweaks` and `is_xonly` arrays must have the same length.'),
+        (valid_ctx._replace(tweaks=too_many_tweaks, is_xonly=too_many_tweaks), pk,
+         'The number of tweaks must be less than 2^32.'),
+        (valid_ctx._replace(pk_tree=[too_many_cosigners]), pk,
+         'The number of participant keys must be in the range 1..2^32-1.'),
+    ]
+    for ctx, key, message in cases:
+        try:
+            ref.get_session_values(ctx, key)
+        except ValueError as error:
+            assert str(error) == message
+        else:
+            raise AssertionError('Accepted invalid Session Context input')
+
+
 def test_session_nonce_validation():
     from unittest.mock import patch
 
@@ -493,6 +528,7 @@ if __name__ == '__main__':
     test_nonce_agg()
     test_sign_verify()
     test_sig_agg()
+    test_session_context_inputs()
     test_session_nonce_validation()
     test_secret_nonce_consumption()
     test_partial_signature_input_lengths()
