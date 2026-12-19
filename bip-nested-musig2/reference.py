@@ -318,7 +318,7 @@ def nonce_agg(pubnonces: List[bytes]) -> bytes:
 def agg_nonce_coeff_hash(aggnonce: bytes, aggkey: Point) -> int:
     return int_from_bytes(tagged_hash('NestedMuSig/aggnoncecoef', aggnonce + xbytes(aggkey))) % n
 
-def nonce_agg_ext(nonce_internal: bytes, pk_internal: Point) -> bytes:
+def nonce_agg_ext(nonce_internal: bytes, pk_agg: PlainPk) -> bytes:
     try:
         if len(nonce_internal) != 66:
             raise ValueError('The aggregate nonce must be a 66-byte array.')
@@ -327,7 +327,8 @@ def nonce_agg_ext(nonce_internal: bytes, pk_internal: Point) -> bytes:
     except ValueError:
         # Nonce aggregator sent invalid nonces
         raise InvalidContributionError(None, "aggnonce")
-    b = agg_nonce_coeff_hash(nonce_internal, pk_internal)
+    Q = cpoint(pk_agg)
+    b = agg_nonce_coeff_hash(nonce_internal, Q)
     R_1 = R_1_
     R_2 = point_mul(R_2_, b)
     if is_infinite(R_1) or is_infinite(R_2):
