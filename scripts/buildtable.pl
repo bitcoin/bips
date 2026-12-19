@@ -139,9 +139,12 @@ while (++$bipnum <= $topbip) {
 	my %found;
 	my ($title, $owners, $status, $version, $type, $layer);
 	my ($field, $val, @field_order, $continuation);
+	my $preamble_closed = 0;
 	while (<$F>) {
-		last if ($is_markdown && m[^```$]);
-		last if (!$is_markdown && m[^</pre>$]);
+		if (($is_markdown && m[^```$]) || (!$is_markdown && m[^</pre>$])) {
+			$preamble_closed = 1;
+			last;
+		}
 		if (m[^  ([\w-]+)\: (.*\S)$]) {
 			$field = $1;
 			$val = $2;
@@ -226,6 +229,7 @@ while (++$bipnum <= $topbip) {
 		++$found{$field};
 		push @field_order, $field unless @field_order and $field_order[-1] eq $field;
 	}
+	die "Unterminated preamble in $fn" unless $preamble_closed;
 	if (not $found{License}) {
 		die "Missing License in $fn" unless exists $TolerateMissingLicense{$bipnum};
 	}
