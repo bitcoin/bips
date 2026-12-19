@@ -83,8 +83,6 @@ def has_even_y(P: Point) -> bool:
     return y(P) % 2 == 0
 
 def schnorr_verify(msg: bytes, pubkey: bytes, sig: bytes) -> bool:
-    if len(msg) != 32:
-        raise ValueError('The message must be a 32-byte array.')
     if len(pubkey) != 32:
         raise ValueError('The public key must be a 32-byte array.')
     if len(sig) != 64:
@@ -405,7 +403,7 @@ def get_session_values(session_ctx: SessionContext, pk: PlainPk) -> Tuple[Point,
         e = (e * a_) % n
     return (Q, gacc, tacc, b, R, e)
 
-def sign(secnonce: bytearray, sk: bytes, session_ctx: SessionContext) -> Tuple[bytes, bytes]:
+def sign(secnonce: bytearray, sk: bytes, session_ctx: SessionContext) -> bytes:
     if not isinstance(secnonce, bytearray):
         raise ValueError('The secret nonce must be a mutable bytearray.')
     # Copy the nonce scalars and invalidate the original state before any
@@ -443,7 +441,7 @@ def sign(secnonce: bytearray, sk: bytes, session_ctx: SessionContext) -> Tuple[b
     # Withhold the partial signature if self-verification fails.
     if not partial_sig_verify(psig, pubnonce, pk, session_ctx):
         raise RuntimeError('Partial signature self-verification failed.')
-    return xbytes(R), psig
+    return psig
 
 def partial_sig_verify(psig: bytes, pubnonce: bytes, pk: bytes, session_ctx: SessionContext) -> bool:
     if len(psig) != 32 or len(pubnonce) != 66 or len(pk) != 33:
@@ -461,8 +459,7 @@ def partial_sig_verify(psig: bytes, pubnonce: bytes, pk: bytes, session_ctx: Ses
     g_ = g * gacc % n
     return point_mul(G, s) == point_add(Re_s, point_mul(P, e * g_ % n))
 
-# root_keyagg_ctx is not None only when the root aggregator calls it
-def partial_sig_agg(psigs: List[bytes], x_R: bytes, session_ctx: SessionContext = None, root_keyagg_ctx: KeyAggContext = None) -> bytes:
+def partial_sig_agg_intermediate(psigs: List[bytes]) -> bytes:
     s = 0
     u = len(psigs)
     if not 0 < u < 2**32:
@@ -474,10 +471,31 @@ def partial_sig_agg(psigs: List[bytes], x_R: bytes, session_ctx: SessionContext 
         if s_i >= n:
             raise InvalidContributionError(i, "psig")
         s = (s + s_i) % n
-    if root_keyagg_ctx is not None and session_ctx is not None:
-        _, _, tweaks, is_xonly, _ = session_ctx
-        Q, _, tacc = apply_tweaks(root_keyagg_ctx, tweaks, is_xonly)
-        g = 1 if has_even_y(Q) else n - 1
-        e = int_from_bytes(tagged_hash('BIP0340/challenge', x_R + xbytes(Q) + session_ctx.msg)) % n
-        s = (s + e * g * tacc) % n
     return bytes_from_int(s)
+
+# Ordinary BIP327 Session Context for final aggregation at the root.
+BIP327SessionContext = NamedTuple('BIP327SessionContext', [
+    ('aggnonce', bytes), ('pubkeys', List[PlainPk]), ('tweaks', List[bytes]),
+    ('is_xonly', List[bool]), ('msg', bytes)])
+
+def partial_sig_agg(psigs: List[bytes], session_ctx: BIP327SessionContext) -> bytes:
+    aggnonce, pubkeys, tweaks, is_xonly, msg = session_ctx
+    if not 0 < len(pubkeys) < 2**32 or len(psigs) != len(pubkeys):
+        raise ValueError('Expected one partial signature per participant.')
+    Q, _, tacc = apply_tweaks(key_agg(pubkeys), tweaks, is_xonly)
+    b = int_from_bytes(tagged_hash('MuSig/noncecoef', aggnonce + xbytes(Q) + msg)) % n
+    try:
+        if len(aggnonce) != 66:
+            raise ValueError('The aggregate nonce must be a 66-byte array.')
+        R_1 = cpoint_ext(aggnonce[0:33])
+        R_2 = cpoint_ext(aggnonce[33:66])
+    except ValueError:
+        raise InvalidContributionError(None, "aggnonce")
+    R_ = point_add(R_1, point_mul(R_2, b))
+    R = R_ if not is_infinite(R_) else G
+    assert R is not None
+    e = int_from_bytes(tagged_hash('BIP0340/challenge', xbytes(R) + xbytes(Q) + msg)) % n
+    s = int_from_bytes(partial_sig_agg_intermediate(psigs))
+    g = 1 if has_even_y(Q) else n - 1
+    s = (s + e * g * tacc) % n
+    return xbytes(R) + bytes_from_int(s)

@@ -232,7 +232,7 @@ def test_sign_verify():
         assert 0 < k1 < ref.n and 0 < k2 < ref.n, f'{case_id}: invalid nonce scalars'
         pubnonce = ref.cbytes(ref.point_mul(ref.G, k1)) + ref.cbytes(ref.point_mul(ref.G, k2))
         assert pubnonce == signer.out, f'{case_id}: secret/public nonce mismatch'
-        _, psig = ref.sign(secnonce, sk, ctx)
+        psig = ref.sign(secnonce, sk, ctx)
         expected = bytes.fromhex(case['expected'])
         assert psig == expected, (
             f'{case_id}: {signer_path}: partial signature mismatch\n'
@@ -264,6 +264,10 @@ def test_sig_agg():
             tweaks = [bytes.fromhex(t) for t in case['tweaks']]
             msg = bytes.fromhex(vectors['msgs'][case['msg_index']])
             contexts = {'root': ref.SessionContext([], [], tweaks, case['is_xonly'], msg)}
+            root = nodes['root']
+            root_ctx = ref.BIP327SessionContext(
+                root.out_internal, ref.key_sort([child.pk for child in root.children]),
+                tweaks, case['is_xonly'], msg)
             for path, node in nodes.items():
                 ctx = contexts[path]
                 for i, child in enumerate(node.children):
@@ -282,9 +286,9 @@ def test_sig_agg():
                 inputs = [psigs[p] for p in children]
                 try:
                     if node.is_root:
-                        ref.partial_sig_agg(inputs, rx, contexts[path], node.keyagg_ctx)
+                        ref.partial_sig_agg(inputs, root_ctx)
                     else:
-                        ref.partial_sig_agg(inputs, rx)
+                        ref.partial_sig_agg_intermediate(inputs)
                 except ref.InvalidContributionError as actual:
                     assert error['type'] == 'invalid_contribution'
                     assert (actual.signer, actual.contrib) == (error['signer'], error['contrib']), case['id']
@@ -307,15 +311,18 @@ def test_sig_agg():
                     node.out_ = psigs[path]
                     continue
                 inputs = [child.out_ for child in node.children]
-                node.out_ = ref.partial_sig_agg(inputs, rx, contexts[path], node.keyagg_ctx) if node.is_root else ref.partial_sig_agg(inputs, rx)
+                if node.is_root:
+                    node.out_ = ref.partial_sig_agg(inputs, root_ctx)
+                    assert node.out_[:32] == rx, case['id']
+                else:
+                    node.out_ = ref.partial_sig_agg_intermediate(inputs)
                 if group == 'valid_test_cases':
-                    actual = rx + node.out_ if node.is_root else node.out_
-                    assert actual == bytes.fromhex(case['expected'][path]), f'{case["id"]}: {path}: incorrect aggregation'
+                    assert node.out_ == bytes.fromhex(case['expected'][path]), f'{case["id"]}: {path}: incorrect aggregation'
                     if not node.is_root:
                         assert node.out_ == psigs[path], f'{case["id"]}: {path}: inconsistent pooled subgroup signature'
             root = nodes['root']
             key = ref.get_xonly_pk(ref.apply_tweaks(root.keyagg_ctx, tweaks, case['is_xonly']))
-            valid = ref.schnorr_verify(msg, key, rx + root.out_)
+            valid = ref.schnorr_verify(msg, key, root.out_)
             if group == 'valid_test_cases':
                 assert valid is True, f'{case["id"]}: valid aggregate signature failed BIP340 verification'
             else:
@@ -436,7 +443,7 @@ def test_partial_signature_input_lengths():
     # Fixed randomness is only for reproducible tests.
     secnonce, pubnonce = ref.nonce_gen_internal(bytes(32), sk, pk, None, msg, None)
     ctx = ref.SessionContext([ref.nonce_agg([pubnonce])], [[]], [], [], msg)
-    x_R, psig = ref.sign(secnonce, sk, ctx)
+    psig = ref.sign(secnonce, sk, ctx)
     assert ref.partial_sig_verify(psig, pubnonce, pk, ctx)
     for bad in (psig[1:], b'\x00' + psig):
         assert not ref.partial_sig_verify(bad, pubnonce, pk, ctx)
@@ -447,11 +454,29 @@ def test_partial_signature_input_lengths():
 
     # An intermediate aggregation must contain at least one partial signature.
     try:
-        ref.partial_sig_agg([], x_R)
+        ref.partial_sig_agg_intermediate([])
     except ValueError as error:
         assert str(error) == 'The number of partial signatures must be in the range 1..2^32-1.'
     else:
         raise AssertionError('Accepted an empty partial-signature list')
+
+
+def test_final_signature_messages():
+    sk = ref.bytes_from_int(3)
+    pk = ref.individual_pk(sk)
+    keyagg_ctx = ref.key_agg([pk])
+    aggpk = ref.get_xonly_pk(keyagg_ctx)
+    for i, msg in enumerate((b'', b'\x01', bytes(32), bytes(38))):
+        # Fixed randomness is only for reproducible tests.
+        secnonce, pubnonce = ref.nonce_gen_internal(
+            ref.bytes_from_int(i + 1), sk, pk, aggpk, msg, None)
+        aggnonce = ref.nonce_agg([pubnonce])
+        psig = ref.sign(secnonce, sk, ref.SessionContext([aggnonce], [[]], [], [], msg))
+        root_ctx = ref.BIP327SessionContext(aggnonce, [pk], [], [], msg)
+        sig = ref.partial_sig_agg([psig], root_ctx)
+        assert len(psig) == 32 and len(sig) == 64
+        assert ref.schnorr_verify(msg, aggpk, sig)
+        assert not ref.schnorr_verify(msg + b'\x00', aggpk, sig)
 
 
 if __name__ == '__main__':
@@ -462,3 +487,4 @@ if __name__ == '__main__':
     test_session_nonce_validation()
     test_secret_nonce_consumption()
     test_partial_signature_input_lengths()
+    test_final_signature_messages()
