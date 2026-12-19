@@ -373,9 +373,66 @@ def test_session_nonce_validation():
     assert ref.get_session_values(ctx, pk)[4] == ref.G
 
 
+def test_secret_nonce_consumption():
+    from unittest.mock import patch
+
+    sk = ref.bytes_from_int(3)
+    pk = ref.individual_pk(sk)
+    msg = bytes(32)
+
+    # Fixed randomness is only for reproducible tests.
+    def fixture(i):
+        secnonce, pubnonce = ref.nonce_gen_internal(
+            ref.bytes_from_int(i), sk, pk, None, msg, None)
+        return secnonce, ref.SessionContext([ref.nonce_agg([pubnonce])],
+                                             [[]], [], [], msg)
+
+    def rejected(call, exception, message=None):
+        try:
+            call()
+        except exception as error:
+            if message is not None:
+                assert str(error) == message
+        else:
+            raise AssertionError('Expected signing failure')
+
+    def check_consumed(secnonce, ctx):
+        assert secnonce[:64] == bytes(64)
+        rejected(lambda: ref.sign(secnonce, sk, ctx), ValueError,
+                 'first secnonce value is out of range.')
+
+    secnonce, ctx = fixture(1)
+    ref.sign(secnonce, sk, ctx)
+    check_consumed(secnonce, ctx)
+
+    secnonce, ctx = fixture(2)
+    rejected(lambda: ref.sign(secnonce, sk, ref.SessionContext([], [], [], [], msg)),
+             ValueError, 'Nonce and key paths must have the same nonzero length.')
+    check_consumed(secnonce, ctx)
+
+    secnonce, ctx = fixture(3)
+    rejected(lambda: ref.sign(secnonce, sk[1:], ctx), ValueError,
+             'The secret key must be a 32-byte array.')
+    check_consumed(secnonce, ctx)
+
+    secnonce, ctx = fixture(4)
+    secnonce.append(0)
+    rejected(lambda: ref.sign(secnonce, sk, ctx), ValueError,
+             'The secret nonce must be a 97-byte array.')
+    secnonce.pop()
+    check_consumed(secnonce, ctx)
+
+    secnonce, ctx = fixture(5)
+    with patch.object(ref, 'partial_sig_verify', return_value=False):
+        rejected(lambda: ref.sign(secnonce, sk, ctx), RuntimeError,
+                 'Partial signature self-verification failed.')
+    check_consumed(secnonce, ctx)
+
+
 if __name__ == '__main__':
     test_key_agg()
     test_nonce_agg()
     test_sign_verify()
     test_sig_agg()
     test_session_nonce_validation()
+    test_secret_nonce_consumption()

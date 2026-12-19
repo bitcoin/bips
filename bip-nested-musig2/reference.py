@@ -406,26 +406,31 @@ def get_session_values(session_ctx: SessionContext, pk: PlainPk) -> Tuple[Point,
     return (Q, gacc, tacc, b, R, e)
 
 def sign(secnonce: bytearray, sk: bytes, session_ctx: SessionContext) -> Tuple[bytes, bytes]:
-    (Q, gacc, _, b, R, e) = get_session_values(session_ctx, individual_pk(sk))
+    if not isinstance(secnonce, bytearray):
+        raise ValueError('The secret nonce must be a mutable bytearray.')
+    # Copy the nonce scalars and invalidate the original state before any
+    # signing operation that can fail. This models single use, not reliable
+    # erasure of all copies of secret values in Python.
+    secnonce_len = len(secnonce)
     k_1_ = int_from_bytes(bytes(secnonce[0:32]))
     k_2_ = int_from_bytes(bytes(secnonce[32:64]))
-    # Overwrite the secnonce argument with zeros such that subsequent calls of
-    # sign with the same secnonce raise a ValueError.
-    secnonce[:64] = bytearray(b'\x00'*64)
+    nonce_pk = bytes(secnonce[64:97])
+    secnonce[:64] = bytes(min(64, secnonce_len))
+    if secnonce_len != 97:
+        raise ValueError('The secret nonce must be a 97-byte array.')
+    if len(sk) != 32:
+        raise ValueError('The secret key must be a 32-byte array.')
     if not 0 < k_1_ < n:
         raise ValueError('first secnonce value is out of range.')
     if not 0 < k_2_ < n:
         raise ValueError('second secnonce value is out of range.')
+    pk = individual_pk(sk)
+    if pk != nonce_pk:
+        raise ValueError('Public key does not match nonce_gen argument')
+    (Q, gacc, _, b, R, e) = get_session_values(session_ctx, pk)
     k_1 = k_1_ if has_even_y(R) else n - k_1_
     k_2 = k_2_ if has_even_y(R) else n - k_2_
     d_ = int_from_bytes(sk)
-    if not 0 < d_ < n:
-        raise ValueError('secret key value is out of range.')
-    P = point_mul(G, d_)
-    assert P is not None
-    pk = cbytes(P)
-    if not pk == secnonce[64:97]:
-        raise ValueError('Public key does not match nonce_gen argument')
     g = 1 if has_even_y(Q) else n - 1
     d = g * gacc * d_ % n
     s = (k_1 + b * k_2 + e * d) % n
@@ -435,8 +440,9 @@ def sign(secnonce: bytearray, sk: bytes, session_ctx: SessionContext) -> Tuple[b
     assert R_s1 is not None
     assert R_s2 is not None
     pubnonce = cbytes(R_s1) + cbytes(R_s2)
-    # Optional correctness check. The result of signing should pass signature verification.
-    assert partial_sig_verify(psig, pubnonce, pk, session_ctx)
+    # Withhold the partial signature if self-verification fails.
+    if not partial_sig_verify(psig, pubnonce, pk, session_ctx):
+        raise RuntimeError('Partial signature self-verification failed.')
     return xbytes(R), psig
 
 def partial_sig_verify(psig: bytes, pubnonce: bytes, pk: bytes, session_ctx: SessionContext) -> bool:
