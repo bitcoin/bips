@@ -8,7 +8,10 @@ from enum import Enum
 from typing import Any, Dict, List, Union
 
 import binascii
+import contextlib
+import copy
 import hashlib
+import io
 import json
 
 
@@ -93,6 +96,10 @@ def tapbranch_hash(left: bytes, right: bytes) -> bytes:
 
 def compute_merkle_root(tree: ScriptTree, depth: int = 0) -> bytes:
     """Recursively compute script tree merkle root"""
+    if not isinstance(depth, int) or isinstance(depth, bool) or depth < 0:
+        raise ValueError(
+            f"compute_merkle_root: depth must be a non-negative integer, got {depth!r}"
+        )
     if isinstance(tree, dict):  # Leaf
         version = tree["leafVersion"]
         script = h2b(tree["script"])
@@ -283,17 +290,29 @@ def encode(hrp, witver, witprog):
 #
 # BIP-360 Test Code
 #
-def collect_leaf_hashes(tree: ScriptTree) -> List[bytes]:
-    """Recursively collect leaf hashes in order (for verification)"""
+def collect_leaf_hashes(tree: ScriptTree, depth: int = 0) -> List[bytes]:
+    """Recursively collect leaf hashes in order (for verification).
+    Applies the same binary-branch and depth checks as compute_merkle_root."""
+    if not isinstance(depth, int) or isinstance(depth, bool) or depth < 0:
+        raise ValueError(
+            f"collect_leaf_hashes: depth must be a non-negative integer, got {depth!r}"
+        )
     if isinstance(tree, dict):  # Leaf
         version = tree["leafVersion"]
         script = h2b(tree["script"])
         return [tapleaf_hash(script=script, tapleaf_ver=version)]
 
     elif isinstance(tree, list):  # Branch: recurse on children
+        if depth >= CONTROL_MAX_NODE_COUNT:
+            raise ValueError(
+                f"collect_leaf_hashes: leaf deeper than {CONTROL_MAX_NODE_COUNT}; "
+                "its control block would exceed the consensus length limit"
+            )
+        if len(tree) != 2:
+            raise ValueError(f"expected binary branch, got {len(tree)} children")
         hashes: List[bytes] = []
         for sub in tree:
-            hashes.extend(collect_leaf_hashes(sub))
+            hashes.extend(collect_leaf_hashes(sub, depth + 1))
         return hashes
 
     else:
@@ -307,7 +326,9 @@ def walk_script_tree_paths(
     Used for testing compute_control_block."""
     if isinstance(script_tree, dict):
         return [path]
-    assert isinstance(script_tree, list) and len(script_tree) == 2
+    # Explicit check rather than assert, which python -O removes.
+    if not (isinstance(script_tree, list) and len(script_tree) == 2):
+        raise ValueError("walk_script_tree_paths: invalid tree node")
     lchild_paths = walk_script_tree_paths(script_tree[0], path, depth + 1)
     rchild_paths = walk_script_tree_paths(
         script_tree[1], path | (1 << depth), depth + 1
@@ -402,7 +423,7 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
             print(f"ScriptPubkey: {derived_scriptPubkey}")
 
             # test address encoding
-            if v["bip350_address"]:
+            if v["bip350_address"] is not None:
                 derived_bip350_address = encode(
                     hrp="bc", witver=2, witprog=s2w(derived_merkle_root)
                 )
@@ -414,7 +435,7 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
                 print(f"BIP350 Address: {derived_bip350_address}")
 
             # test control block derivation
-            if v["script_path_control_blocks"]:
+            if v["script_path_control_blocks"] is not None:
                 derived_control_blocks = [
                     cb.hex() for cb in collect_control_blocks(v["script_tree"])
                 ]
@@ -480,7 +501,55 @@ def negative_structure_tests() -> None:
         except ValueError:
             pass
 
-    print("4/4 negative structure tests passed.")
+    # collect_leaf_hashes applies the same structure checks as compute_merkle_root.
+    for bad_tree in ([leaf_a, leaf_b, leaf_c], tree, shallow):
+        try:
+            collect_leaf_hashes(bad_tree)
+            raise SystemExit("FAILED: collect_leaf_hashes accepted a malformed tree")
+        except ValueError:
+            pass
+    if len(collect_leaf_hashes(deepest)) != CONTROL_MAX_NODE_COUNT + 1:
+        raise SystemExit("FAILED: collect_leaf_hashes rejected a depth-128 tree")
+
+    # walk_script_tree_paths must refuse a ternary branch, including under python -O.
+    try:
+        walk_script_tree_paths([leaf_a, leaf_b, leaf_c])
+        raise SystemExit("FAILED: walk_script_tree_paths accepted a ternary branch")
+    except ValueError:
+        pass
+
+    # A negative depth must not bypass the depth limit.
+    for bad_depth in (-5, True):
+        for attempt in (
+            lambda d=bad_depth: compute_merkle_root(tree, d),
+            lambda d=bad_depth: collect_leaf_hashes(tree, d),
+        ):
+            try:
+                attempt()
+                raise SystemExit(f"FAILED: invalid depth {bad_depth!r} accepted")
+            except ValueError:
+                pass
+
+    print("7/7 negative structure tests passed.")
+
+
+def empty_expectation_tests() -> None:
+    """An empty expected address or control block list must be compared, not skipped."""
+    print("\nRunning empty expectation tests...")
+    with open("../common/tests/data/p2mr_construction.json", "r") as f:
+        base = next(
+            v for v in json.load(f)["test_vectors"] if v["id"] == "p2mr_two_leaf_same_version"
+        )
+    for key, empty in (("bip350Address", ""), ("scriptPathControlBlocks", [])):
+        good = copy.deepcopy(base)
+        bad = copy.deepcopy(base)
+        bad["expected"][key] = empty
+        with contextlib.redirect_stdout(io.StringIO()):
+            if not run_single_test(good, 0):
+                raise SystemExit(f"FAILED: unmodified vector rejected ({key})")
+            if run_single_test(bad, 0):
+                raise SystemExit(f"FAILED: empty expected {key} was not compared")
+    print("2/2 empty expectation tests passed.")
 
 
 def BIP360_tests() -> None:
@@ -497,6 +566,7 @@ def BIP360_tests() -> None:
         failed += len(test_vectors) - passed
         print(f"\n{passed}/{len(test_vectors)} BIP-360 tests passed successfully.")
     negative_structure_tests()
+    empty_expectation_tests()
     if failed:
         raise SystemExit(f"BIP-360 test vectors failed: {failed}")
 
