@@ -31,6 +31,9 @@ MAX_COMPACT_SIZE = 2**64 - 1
 # may sit deeper than 128 branches, or its control block is consensus-invalid.
 CONTROL_MAX_NODE_COUNT = 128
 
+# Sentinel distinguishing an omitted expected key from an explicit JSON null.
+_MISSING = object()
+
 # A script tree node is either a leaf (dict) or a branch (list of nodes)
 ScriptTree = Union[Dict[str, Any], List["ScriptTree"]]
 
@@ -94,17 +97,22 @@ def tapbranch_hash(left: bytes, right: bytes) -> bytes:
     return tagged_hash("TapBranch", b"".join(sorted((left, right))))
 
 
-def compute_merkle_root(tree: ScriptTree, depth: int = 0) -> bytes:
-    """Recursively compute script tree merkle root"""
+def _validate_depth(fn_name: str, depth: int) -> None:
+    """Reject a depth that is not a non-negative int within the consensus limit."""
     if not isinstance(depth, int) or isinstance(depth, bool) or depth < 0:
         raise ValueError(
-            f"compute_merkle_root: depth must be a non-negative integer, got {depth!r}"
+            f"{fn_name}: depth must be a non-negative integer, got {depth!r}"
         )
     if depth > CONTROL_MAX_NODE_COUNT:
         raise ValueError(
-            f"compute_merkle_root: leaf deeper than {CONTROL_MAX_NODE_COUNT}; "
+            f"{fn_name}: leaf deeper than {CONTROL_MAX_NODE_COUNT}; "
             "its control block would exceed the consensus length limit"
         )
+
+
+def compute_merkle_root(tree: ScriptTree, depth: int = 0) -> bytes:
+    """Recursively compute script tree merkle root"""
+    _validate_depth("compute_merkle_root", depth)
     if isinstance(tree, dict):  # Leaf
         version = tree["leafVersion"]
         script = h2b(tree["script"])
@@ -114,11 +122,6 @@ def compute_merkle_root(tree: ScriptTree, depth: int = 0) -> bytes:
         # Script trees are treated strictly as binary trees; each branch node should have
         # exactly 2 children. This isn't a general n-ary fold, and combining
         # more than 2 children sequentially would not produce a valid P2MR merkle root.
-        if depth >= CONTROL_MAX_NODE_COUNT:
-            raise ValueError(
-                f"compute_merkle_root: leaf deeper than {CONTROL_MAX_NODE_COUNT}; "
-                "its control block would exceed the consensus length limit"
-            )
         if len(tree) != 2:
             raise ValueError(f"expected binary branch, got {len(tree)} children")
         left = compute_merkle_root(tree[0], depth + 1)
@@ -298,26 +301,13 @@ def encode(hrp, witver, witprog):
 def collect_leaf_hashes(tree: ScriptTree, depth: int = 0) -> List[bytes]:
     """Recursively collect leaf hashes in order (for verification).
     Applies the same binary-branch and depth checks as compute_merkle_root."""
-    if not isinstance(depth, int) or isinstance(depth, bool) or depth < 0:
-        raise ValueError(
-            f"collect_leaf_hashes: depth must be a non-negative integer, got {depth!r}"
-        )
-    if depth > CONTROL_MAX_NODE_COUNT:
-        raise ValueError(
-            f"collect_leaf_hashes: leaf deeper than {CONTROL_MAX_NODE_COUNT}; "
-            "its control block would exceed the consensus length limit"
-        )
+    _validate_depth("collect_leaf_hashes", depth)
     if isinstance(tree, dict):  # Leaf
         version = tree["leafVersion"]
         script = h2b(tree["script"])
         return [tapleaf_hash(script=script, tapleaf_ver=version)]
 
     elif isinstance(tree, list):  # Branch: recurse on children
-        if depth >= CONTROL_MAX_NODE_COUNT:
-            raise ValueError(
-                f"collect_leaf_hashes: leaf deeper than {CONTROL_MAX_NODE_COUNT}; "
-                "its control block would exceed the consensus length limit"
-            )
         if len(tree) != 2:
             raise ValueError(f"expected binary branch, got {len(tree)} children")
         hashes: List[bytes] = []
@@ -334,25 +324,12 @@ def walk_script_tree_paths(
 ) -> List[int]:
     """Walk through a script tree and produce a list of the bit-encoded traversal paths for each leaf.
     Used for testing compute_control_block."""
-    if not isinstance(depth, int) or isinstance(depth, bool) or depth < 0:
-        raise ValueError(
-            f"walk_script_tree_paths: depth must be a non-negative integer, got {depth!r}"
-        )
-    if depth > CONTROL_MAX_NODE_COUNT:
-        raise ValueError(
-            f"walk_script_tree_paths: leaf deeper than {CONTROL_MAX_NODE_COUNT}; "
-            "its control block would exceed the consensus length limit"
-        )
+    _validate_depth("walk_script_tree_paths", depth)
     if isinstance(script_tree, dict):
         return [path]
     # Explicit check rather than assert, which python -O removes.
     if not (isinstance(script_tree, list) and len(script_tree) == 2):
         raise ValueError("walk_script_tree_paths: invalid tree node")
-    if depth >= CONTROL_MAX_NODE_COUNT:
-        raise ValueError(
-            f"walk_script_tree_paths: leaf deeper than {CONTROL_MAX_NODE_COUNT}; "
-            "its control block would exceed the consensus length limit"
-        )
     lchild_paths = walk_script_tree_paths(script_tree[0], path, depth + 1)
     rchild_paths = walk_script_tree_paths(
         script_tree[1], path | (1 << depth), depth + 1
@@ -370,7 +347,7 @@ def collect_control_blocks(script_tree: ScriptTree) -> List[bytes]:
 
 
 def extract_test_data(v: Dict[str, Any]) -> Dict[str, Any]:
-    """Extract test data from a test vector, returning None for missing keys"""
+    """Extract test data from a test vector; omitted expected keys become _MISSING."""
     given = v.get("given", {})
     intermediary = v.get("intermediary", {})
     expected = v.get("expected", {})
@@ -382,8 +359,8 @@ def extract_test_data(v: Dict[str, Any]) -> Dict[str, Any]:
         "leaf_hashes": intermediary.get("leafHashes"),
         "merkle_root": intermediary.get("merkleRoot"),
         "script_pubkey": expected.get("scriptPubKey"),
-        "bip350_address": expected.get("bip350Address"),
-        "script_path_control_blocks": expected.get("scriptPathControlBlocks"),
+        "bip350_address": expected.get("bip350Address", _MISSING),
+        "script_path_control_blocks": expected.get("scriptPathControlBlocks", _MISSING),
         "error": expected.get("error"),
         "has_internal_pubkey": "internalPubkey" in given,
     }
@@ -447,7 +424,7 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
             print(f"ScriptPubkey: {derived_scriptPubkey}")
 
             # test address encoding
-            if v["bip350_address"] is not None:
+            if v["bip350_address"] is not _MISSING:
                 derived_bip350_address = encode(
                     hrp="bc", witver=2, witprog=s2w(derived_merkle_root)
                 )
@@ -459,7 +436,7 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
                 print(f"BIP350 Address: {derived_bip350_address}")
 
             # test control block derivation
-            if v["script_path_control_blocks"] is not None:
+            if v["script_path_control_blocks"] is not _MISSING:
                 derived_control_blocks = [
                     cb.hex() for cb in collect_control_blocks(v["script_tree"])
                 ]
@@ -486,6 +463,7 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
 def negative_structure_tests() -> None:
     """Malformed trees must raise -- never silently return a wrong root -- including under python -O."""
     print("\nRunning negative structure tests...")
+    passed = 0
     leaf_a = {"leafVersion": 0xC0, "script": "51"}
     leaf_b = {"leafVersion": 0xC0, "script": "52"}
     leaf_c = {"leafVersion": 0xC0, "script": "53"}
@@ -495,7 +473,7 @@ def negative_structure_tests() -> None:
         compute_merkle_root([leaf_a, leaf_b, leaf_c])
         raise SystemExit("FAILED: ternary branch accepted")
     except ValueError:
-        pass
+        passed += 1
 
     # A leaf may sit at depth 128 (m = 128) but never deeper.
     tree: ScriptTree = leaf_a
@@ -504,6 +482,7 @@ def negative_structure_tests() -> None:
     cb = compute_control_block(0, tree)  # depth 128: still valid
     if len(cb) != 1 + 32 * CONTROL_MAX_NODE_COUNT:
         raise SystemExit("FAILED: wrong control block length at maximum depth")
+    passed += 1
     deepest = tree
 
     tree = [tree, leaf_b]  # depth 129: consensus-invalid
@@ -512,7 +491,7 @@ def negative_structure_tests() -> None:
             attempt()
             raise SystemExit("FAILED: >128-deep tree accepted")
         except ValueError:
-            pass
+            passed += 1
 
     # The same limit applies when the leaf being spent is shallow but its sibling
     # subtree reaches depth 129: compute_merkle_root refuses this tree, so
@@ -523,7 +502,7 @@ def negative_structure_tests() -> None:
             attempt()
             raise SystemExit("FAILED: tree with a >128-deep sibling subtree accepted")
         except ValueError:
-            pass
+            passed += 1
 
     # collect_leaf_hashes applies the same structure checks as compute_merkle_root.
     for bad_tree in ([leaf_a, leaf_b, leaf_c], tree, shallow):
@@ -531,9 +510,10 @@ def negative_structure_tests() -> None:
             collect_leaf_hashes(bad_tree)
             raise SystemExit("FAILED: collect_leaf_hashes accepted a malformed tree")
         except ValueError:
-            pass
+            passed += 1
     if len(collect_leaf_hashes(deepest)) != CONTROL_MAX_NODE_COUNT + 1:
         raise SystemExit("FAILED: collect_leaf_hashes rejected a depth-128 tree")
+    passed += 1
 
     # walk_script_tree_paths applies the same structure and depth checks, including under python -O.
     for bad_tree in ([leaf_a, leaf_b, leaf_c], tree, shallow):
@@ -541,9 +521,10 @@ def negative_structure_tests() -> None:
             walk_script_tree_paths(bad_tree)
             raise SystemExit("FAILED: walk_script_tree_paths accepted a malformed tree")
         except ValueError:
-            pass
+            passed += 1
     if len(walk_script_tree_paths(deepest)) != CONTROL_MAX_NODE_COUNT + 1:
         raise SystemExit("FAILED: walk_script_tree_paths rejected a depth-128 tree")
+    passed += 1
 
     # Invalid depths must be rejected on valid trees and must not bypass the depth limit.
     for target, bad_depth in (
@@ -563,35 +544,45 @@ def negative_structure_tests() -> None:
                 attempt()
                 raise SystemExit(f"FAILED: invalid depth {bad_depth!r} accepted")
             except ValueError:
-                pass
+                passed += 1
 
     # A leaf at depth 128 is still valid when passed directly.
     compute_merkle_root(leaf_a, CONTROL_MAX_NODE_COUNT)
+    passed += 1
     if len(collect_leaf_hashes(leaf_a, CONTROL_MAX_NODE_COUNT)) != 1:
         raise SystemExit("FAILED: collect_leaf_hashes rejected a leaf at depth 128")
+    passed += 1
     if walk_script_tree_paths(leaf_a, depth=CONTROL_MAX_NODE_COUNT) != [0]:
         raise SystemExit("FAILED: walk_script_tree_paths rejected a leaf at depth 128")
+    passed += 1
 
-    print("7/7 negative structure tests passed.")
+    print(f"{passed}/{passed} negative structure tests passed.")
 
 
 def empty_expectation_tests(base: Dict[str, Any]) -> None:
-    """An empty expected address or control block list must be compared, not skipped."""
-    print("\nRunning empty expectation tests...")
+    """An empty or null expected address or control block list must be compared,
+    not skipped, while an omitted key is still skipped."""
+    print("\nRunning empty and null expectation tests...")
+    passed = 0
     with contextlib.redirect_stdout(io.StringIO()):
         if not run_single_test(copy.deepcopy(base), 0):
             raise SystemExit("FAILED: unmodified vector rejected")
+    passed += 1
     for key, empty in (("bip350Address", ""), ("scriptPathControlBlocks", [])):
-        bad = copy.deepcopy(base)
-        bad["expected"][key] = empty
+        for label, value in (("empty", empty), ("null", None)):
+            bad = copy.deepcopy(base)
+            bad["expected"][key] = value
+            with contextlib.redirect_stdout(io.StringIO()):
+                if run_single_test(bad, 0):
+                    raise SystemExit(f"FAILED: {label} expected {key} was not compared")
+            passed += 1
         missing = copy.deepcopy(base)
         del missing["expected"][key]
         with contextlib.redirect_stdout(io.StringIO()):
-            if run_single_test(bad, 0):
-                raise SystemExit(f"FAILED: empty expected {key} was not compared")
             if not run_single_test(missing, 0):
                 raise SystemExit(f"FAILED: missing expected {key} was not skipped")
-    print("2/2 empty expectation tests passed.")
+        passed += 1
+    print(f"{passed}/{passed} empty and null expectation tests passed.")
 
 
 def BIP360_tests() -> None:
@@ -605,7 +596,8 @@ def BIP360_tests() -> None:
             test_vectors = json.load(f)["test_vectors"]
         if sample_vector is None:
             sample_vector = next(
-                v for v in test_vectors if v["id"] == "p2mr_two_leaf_same_version"
+                (v for v in test_vectors if v["id"] == "p2mr_two_leaf_same_version"),
+                None,
             )
 
         print(f"\n{name}")
@@ -613,6 +605,8 @@ def BIP360_tests() -> None:
         failed += len(test_vectors) - passed
         print(f"\n{passed}/{len(test_vectors)} BIP-360 tests passed successfully.")
     negative_structure_tests()
+    if sample_vector is None:
+        raise SystemExit("FAILED: sample vector 'p2mr_two_leaf_same_version' not found")
     empty_expectation_tests(sample_vector)
     if failed:
         raise SystemExit(f"BIP-360 test vectors failed: {failed}")
