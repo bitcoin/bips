@@ -209,12 +209,16 @@ also unordered: that document states that their order is not significant for int
 pairs MUST be written in ascending order of their keys under the comparison rule. Annotations MUST
 NOT be added or removed, including pairs whose keys the implementation does not recognize:
 [BIP 393](bip-0393.mediawiki) requires such keys to be ignored when interpreting a descriptor, not
-discarded from it.
+discarded from it. Values are written exactly as given, as [BIP 393](bip-0393.mediawiki) already
+requires decimal values without leading zeros; canonicalization does not interpret them, and imposes
+no bound on them.
 
 The elements of a multipath tuple are positional — [BIP 389](bip-0389.mediawiki) expands the first
 element into the first descriptor, the second into the second, and so on, which wallets commonly use
 for receiving and change addresses — and MUST NOT be reordered, despite the resemblance of `<0;1>`
-to a set.
+to a set. Reversing every tuple of a descriptor together leaves the set of output scripts unchanged,
+but exchanges the descriptors they expand into, so that the change addresses of the wallet become
+its receiving addresses; which descriptor is which is part of what the descriptor conveys.
 
 In every other position the written order is meaningful, or is not known to be meaningless, and MUST
 be preserved exactly as given, unless a later document specifies otherwise as described under
@@ -433,10 +437,11 @@ the rule is stated per branch rather than over the leaves as a whole.
 
 **Why are annotations kept, and ordered?** An annotation records what is needed to recover the
 wallet's funds, so removing it would change what the descriptor conveys, as removing a private key
-would. [BIP 393](bip-0393.mediawiki) gives the order of the pairs no meaning, but notes that
-reordering them changes the checksum, which is the problem this document addresses. Two descriptors
-for the same wallet whose annotation values differ, because one was exported later than the other,
-convey different things and have different canonical forms.
+would. The same holds for a pair whose key an implementation does not recognize, since it cannot
+know whether that pair is needed. [BIP 393](bip-0393.mediawiki) gives the order of the pairs no
+meaning, but notes that reordering them changes the checksum, which is the problem this document
+addresses. Two descriptors for the same wallet whose annotation values differ, because one was
+exported later than the other, convey different things and have different canonical forms.
 
 **Why is private key material preserved rather than removed?** Removing it would change what the
 descriptor conveys, and for some descriptors it would leave nothing usable behind: the watch-only
@@ -533,8 +538,10 @@ that was in canonical order before the conversion may not be after it.
 
 ## Test Vectors
 
-Each vector gives one or more descriptors and the canonical form of each. Input descriptors are
-shown without a checksum; canonical forms include the checksum computed over the canonical string.
+Most vectors give one or more descriptors and the canonical form of each. Some give descriptors
+that are already in canonical form, to show that canonicalization leaves them unchanged, and the
+last section gives descriptors that have no canonical form. Input descriptors are shown without a
+checksum; canonical forms include the checksum computed over the canonical string.
 
 ### Ordering of `sortedmulti()` key expressions
 
@@ -568,6 +575,20 @@ Canonical form, with the order unchanged and only the hardened derivation marker
 
 ```
 wsh(multi(2,[b7868815/48h/0h/0h/2h]xpub6FA5rfxJc94K1kNtxRby1hoHwi7YDyTWwx1KUR3FwskaF6HzCbZMz3zQwGnCqdiFeMTPV3YneTGS2YQPiuNYsSvtggWWMQpEJD4jXU7ZzEh/<0;1>/*,[1cf0bf7e/48h/0h/0h/2h]xpub6FL8FhxNNUVnG64YurPd16AfGyvFLhh7S2uSsDqR3Qfcm6o9jtcMYwh6DvmcBF9qozxNQmTCVvWtxLpKTnhVLN3Pgnu2D3pAoXYFgVyd8Yz/<0;1>/*,[4fc1dd4a/48h/0h/0h/2h]xpub6EebMbEps7ZcV3FYEnddRsvrFWDrt2tiPmCeM7pPXQEmphvq9ZfJ1LWFUDjf3vxCeBuPrfyGrMazWUsYsetrnHatQZVLJH7LsgCjtMqdzgj/<0;1>/*))#nnhw487l
+```
+
+### Multipath tuples are not reordered
+
+The following two descriptors are each in canonical form, and differ only in the order of their
+tuples. They produce the same set of output scripts, but with the receiving and change descriptors
+exchanged, so they remain distinct.
+
+```
+wsh(sortedmulti(2,[1cf0bf7e/48h/0h/0h/2h]xpub6FL8FhxNNUVnG64YurPd16AfGyvFLhh7S2uSsDqR3Qfcm6o9jtcMYwh6DvmcBF9qozxNQmTCVvWtxLpKTnhVLN3Pgnu2D3pAoXYFgVyd8Yz/<0;1>/*,[4fc1dd4a/48h/0h/0h/2h]xpub6EebMbEps7ZcV3FYEnddRsvrFWDrt2tiPmCeM7pPXQEmphvq9ZfJ1LWFUDjf3vxCeBuPrfyGrMazWUsYsetrnHatQZVLJH7LsgCjtMqdzgj/<0;1>/*))#xc2gy0ye
+```
+
+```
+wsh(sortedmulti(2,[1cf0bf7e/48h/0h/0h/2h]xpub6FL8FhxNNUVnG64YurPd16AfGyvFLhh7S2uSsDqR3Qfcm6o9jtcMYwh6DvmcBF9qozxNQmTCVvWtxLpKTnhVLN3Pgnu2D3pAoXYFgVyd8Yz/<1;0>/*,[4fc1dd4a/48h/0h/0h/2h]xpub6EebMbEps7ZcV3FYEnddRsvrFWDrt2tiPmCeM7pPXQEmphvq9ZfJ1LWFUDjf3vxCeBuPrfyGrMazWUsYsetrnHatQZVLJH7LsgCjtMqdzgj/<1;0>/*))#94nlgl6m
 ```
 
 ### Raw public keys and hexadecimal case
@@ -916,6 +937,19 @@ Canonical form:
 
 ```
 wpkh([deadbeef/84h/0h/0h]xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL/0/*)?bh=800000&gl=30#v35n46d2
+```
+
+A pair whose key is not defined by [BIP 393](bip-0393.mediawiki) is retained and ordered with the
+others, and values are carried as written, here one beyond the range of a 64-bit integer.
+
+```
+wpkh([deadbeef/84h/0h/0h]xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL/0/*)?zz=18446744073709551616&gl=30&bh=800000
+```
+
+Canonical form:
+
+```
+wpkh([deadbeef/84h/0h/0h]xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL/0/*)?bh=800000&gl=30&zz=18446744073709551616#umttufwk
 ```
 
 ### Bech32 address in `addr()`
