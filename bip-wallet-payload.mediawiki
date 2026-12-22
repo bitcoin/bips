@@ -280,41 +280,100 @@ The Wallet Payload uses CBOR tag '''8333''', chosen as a memorable reference to 
 
 Below is a tightly-constrained CDDL schema defining the Wallet Payload.
 
-<pre class="cddl" id="wallet-payload-cddl">; BIP-XXXX Wallet Payload (BIP388-conformant accounts)
+<pre class="cddl" id="wallet-payload-cddl">
+; BIP-XXXX Standard Encrypted Wallet Payload
+; Complete Wallet Payload schema
+
+; ==========================
+; Wallet payload
+; ==========================
+
+wallet-payload = #6.8333(wallet-payload-map)
+
+wallet-payload-map = {
+    0: (1..255),            ; version
+    1: network-type,        ; network enum
+    ? 2: bstr .size 32,     ; genesis hash
+    ? 3: root,              ; master secret material
+    10: [+ account],        ; accounts
+    ? 20: [+ transaction],  ; transactions
+    ? 30: [+ utxo],         ; utxos
+    ; * 31..99 => any,      ; reserved extension range
+    ? 100: wallet-metadata  ; wallet metadata
+}
 
 ; ==========================
 ; Basic types
 ; ==========================
+
 uint32 = uint .le 4294967295
 uint64 = uint .le 18446744073709551615
+epoch-seconds = #6.1(uint)    ; UTC timestamp in seconds
+
 network-type = 0 / 1 / 2 / 3  ; 0=mainnet,1=testnet,2=signet,3=regtest
 role-type    = 0 / 1          ; 0=receive,1=change
-txid-type = bstr .size 32
-address-type = p2pkh-address / p2sh-address / segwit-address / taproot-address
 
-epoch-seconds = #1(uint)      ; UTC timestamp in seconds
+txid-type = bstr .size 32
+
+p2pkh-address = tstr .size (25..34)
+p2sh-address = tstr .size (25..34)
+segwit-address = tstr .size (14..90)   ; SegWit v0 (Bech32)
+taproot-address = tstr .size (14..90)  ; SegWit v1 (Bech32m / P2TR)
+
+address-type = p2pkh-address /
+               p2sh-address /
+               segwit-address /
+               taproot-address
+
+; BIP-39 mnemonic
+mnemonic-type = [12*12 tstr] /
+                [15*15 tstr] /
+                [18*18 tstr] /
+                [21*21 tstr] /
+                [24*24 tstr]
+
+; BIP-39 entropy
+entropy-type = bstr .size 16 /
+               bstr .size 20 /
+               bstr .size 24 /
+               bstr .size 28 /
+               bstr .size 32
+
+passphrase-type = tstr
+
+; 512-bit binary seed as per BIP-39
+seed-type = bstr .size 64
 
 ; ==========================
 ; Wallet roots (mnemonic / seed / entropy)
 ; ==========================
-mnemonic-type = mnemonic = [ 12*tstr ] / [ 15*tstr ] / [ 18*tstr ] / [ 21*tstr ] / [ 24*tstr ] ; BIP-39 mnemonic
-entropy-type = bstr .size 16 / bstr .size 20 / bstr .size 24 / bstr .size 28 / bstr .size 32 ; BIP-39 entropy
-passphrase-type = tstr
-seed-type = bstr .size 64  ; 512-bit binary seed as per BIP-39
 
-mnemonic-root = { 10 => mnemonic-type, ? 11 => passphrase-type } ; optional passphrase
-seed-root = { 12 => seed-type }                                  ; 512-bit seed
-entropy-root = { 13 => entropy-type }                            ; raw entropy
+mnemonic-root = {
+    10: mnemonic-type,
+    ? 11: passphrase-type ; optional passphrase
+}
+
+; 512-bit seed
+seed-root = {
+    12: seed-type
+}
+
+; Raw entropy
+entropy-root = {
+    13: entropy-type
+}
+
 root = mnemonic-root / seed-root / entropy-root
 
 ; ==========================
 ; Accounts
 ; ==========================
+
 account = {
-  ? 1 => uint32,             ; account index
-  10 => [+ descriptor],      ; descriptors
-  ? 11..99 => any,           ; reserved extension range
-  ? 100 => account-metadata  ; account metadata
+    ? 1: uint32,               ; account index
+    10: [+ descriptor],        ; descriptors
+    ; * 11..99 => any,         ; reserved extension range
+    ? 100: account-metadata    ; account metadata
 }
 
 ; ==========================
@@ -322,132 +381,144 @@ account = {
 ; ==========================
 
 ; A checksum: 8-character string using Bech32 charset
-checksum = tstr .size 8 .pattern "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}"
+checksum = tstr .size 8 ; .pattern "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}"
 
 descriptor = {
-  1 => tstr,                    ; script
-  ? 2 => checksum,              ; checksum
-  ? 10 => [+ address],          ; addresses
-  ? 11..99 => any,              ; reserved extension range
-  ? 100 => descriptor-metadata  ; descriptor metadata
+    1: tstr,                    ; script
+    ? 2: checksum,              ; checksum
+    ? 10: [+ address],          ; addresses
+    ; * 11..99 => any,          ; reserved extension range
+    ? 100: descriptor-metadata  ; descriptor metadata
 }
 
 ; ==========================
-; Transactions & UTXOs
+; Transactions
 ; ==========================
+
 transaction = {
-  1 => txid-type,                      ; txid
-  ? 2 => bstr .size 2..4000000,        ; raw transaction bytes
-  ? 3..99 => any,                      ; reserved extension range
-  ? 100 => transaction-metadata        ; transaction metadata
+    1: txid-type,                  ; txid
+    ? 2: bstr .size (2..4000000),  ; raw transaction bytes
+    ; * 3..99 => any,              ; reserved extension range
+    ? 100: transaction-metadata    ; transaction metadata
 }
+
+; ==========================
+; UTXOs
+; ==========================
 
 utxo = {
-  1 => txid-type,                      ; txid
-  2 => uint32,                         ; vout
-  3 => uint64,                         ; amount (sats)
-  4 => bstr .size 10..,                ; script_pubkey
-  ? 5 => address-type,                 ; address string
-  ? 6..99 => any,                      ; reserved extension range
-  ? 100 => utxo-metadata               ; utxo metadata
+    1: txid-type,               ; txid
+    2: uint32,                  ; vout
+    3: uint64,                  ; amount (sats)
+    4: bstr .size (10..10000),  ; script_pubkey
+    ? 5: address-type,          ; address string
+    ; * 6..99 => any,           ; reserved extension range
+    ? 100: utxo-metadata        ; utxo metadata
 }
 
 ; ==========================
 ; Addresses
 ; ==========================
-p2pkh-address = tstr .size 25..34
-p2sh-address = tstr .size 25..34
-segwit-address = tstr .size 14..90   ; SegWit v0 (Bech32)
-taproot-address = tstr .size 14..90  ; SegWit v1 (Bech32m / P2TR)
 
 address = {
-  1 => address-type,         ; address string
-  2..99 => any,              ; reserved extension range
-  ? 100 => address-metadata  ; address metadata
+    1: address-type,         ; address string
+    ; * 2..99 => any,        ; reserved extension range
+    ? 100: address-metadata  ; address metadata
 }
 
 ; ==========================
-; Metadata templates
+; Common metadata
 ; ==========================
-metadata = {
-  ? 100 => tstr,           ; label / user-visible name
-  ? 101 => uint32,         ; birth_height
-  ? 102 => epoch-seconds,  ; birth_time
-  ? 103 => epoch-seconds,  ; updated_time
-  ? 104 => tstr,           ; software name
-  ? 105 => tstr,           ; device name
-  ? 106..199 => any,       ; reserved extension range
-  ? 1000.. => any          ; implementation/vendor specific
-}
 
-wallet-metadata = metadata .and {
-  ? 200 => bstr .size 4,   ; master key fingerprint
-  ? 201 => uint32,         ; default birth_height for rescan
-  ? 202 => tstr,           ; purpose (e.g., "BIP84")
-  ? 203 => tstr,           ; network
-  ? 204 => tstr,           ; software version at backup
-  ? 205..299 => any,       ; reserved extension range
-  ? 1000.. => any          ; implementation/vendor specific
-}
+common-metadata = (
+    ? 100: tstr,                ; label / user-visible name
+    ? 101: uint32,              ; birth_height
+    ? 102: epoch-seconds,       ; birth_time
+    ? 103: epoch-seconds,       ; updated_time
+    ? 104: tstr,                ; software name
+    ? 105: tstr,                ; device name
+    ; * 106..199 => any,        ; reserved extension range
+    ; * (uint .ge 1000) => any  ; implementation/vendor specific
+)
 
-account-metadata = metadata .and {
-  ? 300 => uint32,         ; purpose (44,49,84,86)
-  ? 301 => uint32,         ; coin_type (SLIP-44)
-  ? 302 => uint32,         ; account_index
-  ? 303..399 => any,       ; reserved extension range
-  ? 1000.. => any          ; implementation/vendor specific
-}
+; ==========================
+; Wallet metadata
+; ==========================
 
-descriptor-metadata = metadata .and {
-  ? 400 => role-type,      ; optional role (receive/change)
-  ? 401 => uint32,         ; next_receive_index
-  ? 402 => uint32,         ; next_change_index
-  ? 403 => bool,           ; watch-only account
-  ? 404..499 => any,       ; reserved extension range
-  ? 1000.. => any          ; implementation/vendor specific
-}
-
-transaction-metadata = metadata .and {
-  ? 500 => uint32,         ; confirmations
-  ? 501 => uint64,         ; fee paid
-  ? 502 => bool,           ; rbf
-  ? 503 => bool,           ; abandoned/conflicted
-  ? 504 => bool,           ; outgoing
-  ? 505..599 => any,       ; reserved extension range
-}
-
-utxo-metadata = metadata .and {
-  ? 600 => bool,           ; spendable
-  ? 601 => bool,           ; frozen
-  ? 602 => bool,           ; reserved for pending tx
-  ? 603 => uint32,         ; derivation index of controlling key
-  ? 604 => role-type,      ; receive/change
-  ? 605..699 => any,       ; reserved extension range
-  ? 1000.. => any          ; implementation/vendor specific
-}
-
-address-metadata = metadata .and {
-  ? 700 => uint32,         ; derivation index
-  ? 701 => role-type,      ; 0=receive,1=change
-  ? 702 => bool,           ; is_used
-  ? 703 => uint32,         ; use_count
-  ? 704..799 => any,       ; reserved extension range
-  ? 1000.. => any          ; implementation/vendor specific
+wallet-metadata = {
+    common-metadata,
+    ? 200: bstr .size 4,   ; master key fingerprint
+    ? 201: uint32,         ; default birth_height for rescan
+    ? 202: tstr,           ; purpose (e.g., "BIP84")
+    ? 203: tstr,           ; network
+    ? 204: tstr,           ; software version at backup
+    ; * 205..299 => any,   ; reserved extension range
 }
 
 ; ==========================
-; Wallet payload
+; Account metadata
 ; ==========================
-wallet-payload = {
-  0  => 1..255,             ; version
-  1  => network-type,       ; network enum
-  ? 2 => bstr .size 32,     ; genesis hash
-  ? 3 => root,              ; master secret material
-  10 => [+ account],        ; accounts
-  ? 20 => [+ transaction],  ; transactions
-  ? 30 => [+ utxo],         ; utxos
-  ? 31..99 => any,          ; reserved extension range
-  ? 100 => wallet-metadata, ; wallet metadata
+
+account-metadata = {
+    common-metadata,
+    ? 200: uint32,         ; purpose (44,49,84,86)
+    ? 201: uint32,         ; coin_type (SLIP-44)
+    ? 202: uint32,         ; account_index
+    ; * 203..299 => any,   ; reserved extension range
+}
+
+; ==========================
+; Descriptor metadata
+; ==========================
+
+descriptor-metadata = {
+    common-metadata,
+    ? 200: role-type,      ; optional role (receive/change)
+    ? 201: uint32,         ; next_receive_index
+    ? 202: uint32,         ; next_change_index
+    ? 203: bool,           ; watch-only account
+    ; * 204..299 => any,   ; reserved extension range
+}
+
+; ==========================
+; Transaction metadata
+; ==========================
+
+transaction-metadata = {
+    common-metadata,
+    ? 200: uint32,         ; confirmations
+    ? 201: uint64,         ; fee paid
+    ? 202: bool,           ; rbf
+    ? 203: bool,           ; abandoned/conflicted
+    ? 204: bool,           ; outgoing
+    ; * 205..299 => any    ; reserved extension range
+}
+
+; ==========================
+; UTXO metadata
+; ==========================
+
+utxo-metadata = {
+    common-metadata,
+    ? 200: bool,           ; spendable
+    ? 201: bool,           ; frozen
+    ? 202: bool,           ; reserved for pending tx
+    ? 203: uint32,         ; derivation index of controlling key
+    ? 204: role-type,      ; receive/change
+    ; * 205..299 => any,   ; reserved extension range
+}
+
+; ==========================
+; Address metadata
+; ==========================
+
+address-metadata = {
+    common-metadata,
+    ? 200: uint32,         ; derivation index
+    ? 201: role-type,      ; 0=receive,1=change
+    ? 202: bool,           ; is_used
+    ? 203: uint32,         ; use_count
+    ; * 204..299 => any,   ; reserved extension range
 }
 </pre>
 
