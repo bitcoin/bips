@@ -749,41 +749,341 @@ Below is a Python script that implements encoding and outputs hex values.
 
 <pre class="python" id="reference-implementation-python">
 #!/usr/bin/env python3
+
 """
-Generate canonical CBOR hex for wallet test vectors.
+Validate and generate canonical CBOR hex for wallet test vectors.
 
 Requires:
-    pip install cbor2
+    pip install cbor2 pycddl
 """
 
 import cbor2
-from binascii import hexlify
+from pycddl import Schema, ValidationError
+from collections.abc import Mapping
 
-# Experimental CBOR tag for Standard Encrypted Wallet Payload
+
+# CBOR tag for Standard Encrypted Wallet Payload
 WALLET_PAYLOAD_TAG = 8333
 
-def to_hex(obj):
-    """Encode tagged wallet payload using canonical CBOR."""
-    tagged_obj = cbor2.CBORTag(WALLET_PAYLOAD_TAG, obj)
-    return hexlify(cbor2.dumps(tagged_obj, canonical=True)).decode()
 
-def main():
-    # Test Vector 1: Single Imported Private Key Wallet
+WALLET_PAYLOAD_CDDL = r"""
+; BIP-XXXX Standard Encrypted Wallet Payload
+; Complete Wallet Payload schema
+
+; ==========================
+; Wallet payload
+; ==========================
+
+wallet-payload = #6.8333(wallet-payload-map)
+
+wallet-payload-map = {
+    0: (1..255),            ; version
+    1: network-type,        ; network enum
+    ? 2: bstr .size 32,     ; genesis hash
+    ? 3: root,              ; master secret material
+    10: [+ account],        ; accounts
+    ? 20: [+ transaction],  ; transactions
+    ? 30: [+ utxo],         ; utxos
+    ; * 31..99 => any,      ; reserved extension range
+    ? 100: wallet-metadata  ; wallet metadata
+}
+
+; ==========================
+; Basic types
+; ==========================
+
+uint32 = uint .le 4294967295
+uint64 = uint .le 18446744073709551615
+epoch-seconds = #6.1(uint)    ; UTC timestamp in seconds
+
+network-type = 0 / 1 / 2 / 3  ; 0=mainnet,1=testnet,2=signet,3=regtest
+role-type    = 0 / 1          ; 0=receive,1=change
+
+txid-type = bstr .size 32
+
+p2pkh-address = tstr .size (25..34)
+p2sh-address = tstr .size (25..34)
+segwit-address = tstr .size (14..90)   ; SegWit v0 (Bech32)
+taproot-address = tstr .size (14..90)  ; SegWit v1 (Bech32m / P2TR)
+
+address-type = p2pkh-address /
+               p2sh-address /
+               segwit-address /
+               taproot-address
+
+; BIP-39 mnemonic
+mnemonic-type = [12*12 tstr] /
+                [15*15 tstr] /
+                [18*18 tstr] /
+                [21*21 tstr] /
+                [24*24 tstr]
+
+; BIP-39 entropy
+entropy-type = bstr .size 16 /
+               bstr .size 20 /
+               bstr .size 24 /
+               bstr .size 28 /
+               bstr .size 32
+
+passphrase-type = tstr
+
+; 512-bit binary seed as per BIP-39
+seed-type = bstr .size 64
+
+; ==========================
+; Wallet roots (mnemonic / seed / entropy)
+; ==========================
+
+mnemonic-root = {
+    10: mnemonic-type,
+    ? 11: passphrase-type ; optional passphrase
+}
+
+; 512-bit seed
+seed-root = {
+    12: seed-type
+}
+
+; Raw entropy
+entropy-root = {
+    13: entropy-type
+}
+
+root = mnemonic-root / seed-root / entropy-root
+
+; ==========================
+; Accounts
+; ==========================
+
+account = {
+    ? 1: uint32,               ; account index
+    10: [+ descriptor],        ; descriptors
+    ; * 11..99 => any,         ; reserved extension range
+    ? 100: account-metadata    ; account metadata
+}
+
+; ==========================
+; Descriptors
+; ==========================
+
+; A checksum: 8-character string using Bech32 charset
+checksum = tstr .size 8 ; .pattern "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}"
+
+descriptor = {
+    1: tstr,                    ; script
+    ? 2: checksum,              ; checksum
+    ? 10: [+ address],          ; addresses
+    ; * 11..99 => any,          ; reserved extension range
+    ? 100: descriptor-metadata  ; descriptor metadata
+}
+
+; ==========================
+; Transactions
+; ==========================
+
+transaction = {
+    1: txid-type,                  ; txid
+    ? 2: bstr .size (2..4000000),  ; raw transaction bytes
+    ; * 3..99 => any,              ; reserved extension range
+    ? 100: transaction-metadata    ; transaction metadata
+}
+
+; ==========================
+; UTXOs
+; ==========================
+
+utxo = {
+    1: txid-type,               ; txid
+    2: uint32,                  ; vout
+    3: uint64,                  ; amount (sats)
+    4: bstr .size (10..10000),  ; script_pubkey
+    ? 5: address-type,          ; address string
+    ; * 6..99 => any,           ; reserved extension range
+    ? 100: utxo-metadata        ; utxo metadata
+}
+
+; ==========================
+; Addresses
+; ==========================
+
+address = {
+    1: address-type,         ; address string
+    ; * 2..99 => any,        ; reserved extension range
+    ? 100: address-metadata  ; address metadata
+}
+
+; ==========================
+; Common metadata
+; ==========================
+
+common-metadata = (
+    ? 100: tstr,                ; label / user-visible name
+    ? 101: uint32,              ; birth_height
+    ? 102: epoch-seconds,       ; birth_time
+    ? 103: epoch-seconds,       ; updated_time
+    ? 104: tstr,                ; software name
+    ? 105: tstr,                ; device name
+    ; * 106..199 => any,        ; reserved extension range
+    ; * (uint .ge 1000) => any  ; implementation/vendor specific
+)
+
+; ==========================
+; Wallet metadata
+; ==========================
+
+wallet-metadata = {
+    common-metadata,
+    ? 200: bstr .size 4,   ; master key fingerprint
+    ? 201: uint32,         ; default birth_height for rescan
+    ? 202: tstr,           ; purpose (e.g., "BIP84")
+    ? 203: tstr,           ; network
+    ? 204: tstr,           ; software version at backup
+    ; * 205..299 => any,   ; reserved extension range
+}
+
+; ==========================
+; Account metadata
+; ==========================
+
+account-metadata = {
+    common-metadata,
+    ? 200: uint32,         ; purpose (44,49,84,86)
+    ? 201: uint32,         ; coin_type (SLIP-44)
+    ? 202: uint32,         ; account_index
+    ; * 203..299 => any,   ; reserved extension range
+}
+
+; ==========================
+; Descriptor metadata
+; ==========================
+
+descriptor-metadata = {
+    common-metadata,
+    ? 200: role-type,      ; optional role (receive/change)
+    ? 201: uint32,         ; next_receive_index
+    ? 202: uint32,         ; next_change_index
+    ? 203: bool,           ; watch-only account
+    ; * 204..299 => any,   ; reserved extension range
+}
+
+; ==========================
+; Transaction metadata
+; ==========================
+
+transaction-metadata = {
+    common-metadata,
+    ? 200: uint32,         ; confirmations
+    ? 201: uint64,         ; fee paid
+    ? 202: bool,           ; rbf
+    ? 203: bool,           ; abandoned/conflicted
+    ? 204: bool,           ; outgoing
+    ; * 205..299 => any    ; reserved extension range
+}
+
+; ==========================
+; UTXO metadata
+; ==========================
+
+utxo-metadata = {
+    common-metadata,
+    ? 200: bool,           ; spendable
+    ? 201: bool,           ; frozen
+    ? 202: bool,           ; reserved for pending tx
+    ? 203: uint32,         ; derivation index of controlling key
+    ? 204: role-type,      ; receive/change
+    ; * 205..299 => any,   ; reserved extension range
+}
+
+; ==========================
+; Address metadata
+; ==========================
+
+address-metadata = {
+    common-metadata,
+    ? 200: uint32,         ; derivation index
+    ? 201: role-type,      ; 0=receive,1=change
+    ? 202: bool,           ; is_used
+    ? 203: uint32,         ; use_count
+    ; * 204..299 => any,   ; reserved extension range
+}
+"""
+
+
+# Compile the complete CDDL schema.
+schema = Schema(WALLET_PAYLOAD_CDDL)
+
+
+def _thaw(value):
+    if isinstance(value, Mapping):
+        return {k: _thaw(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_thaw(v) for v in value]
+    return value
+
+
+def validate_payload(encoded: bytes) -> bool:
+    """Validate tagged CBOR against the Wallet Payload schema."""
+    try:
+        schema.validate_cbor(encoded)
+        return True
+    except ValidationError as exc:
+        raise ValueError(f"Invalid Wallet Payload: {exc}") from exc
+
+
+def encode_payload(payload: dict) -> bytes:
+    """Tag, canonically encode and validate a Wallet Payload."""
+    tagged = cbor2.CBORTag(WALLET_PAYLOAD_TAG, payload)
+    encoded = cbor2.dumps(tagged, canonical=True)
+    validate_payload(encoded)
+    return encoded
+
+
+def decode_payload(encoded: bytes) -> dict:
+    """Validate and decode a tagged Wallet Payload."""
+    validate_payload(encoded)
+    tagged = cbor2.loads(encoded)
+
+    if not isinstance(tagged, cbor2.CBORTag):
+        raise ValueError("Missing Wallet Payload CBOR tag.")
+    if tagged.tag != WALLET_PAYLOAD_TAG:
+        raise ValueError(f"Unexpected CBOR tag: {tagged.tag}")
+
+    inner = tagged.value
+    if isinstance(inner, cbor2.CBORTag):
+        inner = inner.value
+    if not isinstance(inner, Mapping):
+        raise ValueError("Decoded payload is not a map.")
+
+    return _thaw(inner)
+
+
+def round_trip_payload(payload: dict) -> tuple[bytes, dict, bool]:
+    """Encode, decode and verify a canonical CBOR round-trip."""
+    encoded = encode_payload(payload)
+    decoded = decode_payload(encoded)
+    re_encoded = encode_payload(decoded)
+
+    ok = decoded == payload and re_encoded == encoded
+    return encoded, decoded, ok
+
+
+def main() -> None:
     tv1 = {
         0: 1,
         1: 0,
         10: [
             {
                 10: [
-                    {1: "pkh(L5dSD5wTEHKxbLDSJqRaERpEg1yQPiKZDqtxHMQxk8yy7DkHkYvh)",
-                     2: "gsplkxu4"}
+                    {
+                        1: "pkh(L5dSD5wTEHKxbLDSJqRaERpEg1yQPiKZDqtxHMQxk8yy7DkHkYvh)",
+                        2: "gsplkxu4",
+                    }
                 ],
                 100: {100: "Imported Single Key"},
             }
         ],
     }
 
-    # Test Vector 2: Watch-Only P2WPKH Wallet
     tv2 = {
         0: 1,
         1: 0,
@@ -791,24 +1091,24 @@ def main():
             {
                 1: 0,
                 10: [
-                    {1: "wpkh([4749f0a2/44'/0'/0']"
-                           "xpub6D8Apb367GJs1tjqbWa2Rdydsbwo8DyvrVwhwn58C2pi76s2VMQ2LeVVESaeN3"
-                           "CgAcfaZuL53wia6ViyY4ax9uHuLMfLHkCPxdkyyUYdwUM/0/*)",
-                     2: "qx48ntwy"}
+                    {
+                        1: "wpkh([4749f0a2/44'/0'/0']xpub6D8Apb367GJs1tjqbWa2Rdydsbwo8DyvrVwhwn58C2pi76s2VMQ2LeVVESaeN3CgAcfaZuL53wia6ViyY4ax9uHuLMfLHkCPxdkyyUYdwUM/0/*)",
+                        2: "qx48ntwy",
+                    }
                 ],
                 100: {100: "Main Watch-Only Account"},
             }
         ],
     }
 
-    # Test Vector 3: Multi-Account Wallet with Private Keys
     tv3 = {
         0: 1,
         1: 0,
         3: {
             10: [
-                "canoe","trash","auction","flag","debate","door","idle","unlock","noble","wagon","hint","nose",
-                "system","shuffle","abandon","march","tomato","pizza","state","bus","material","bean","dice","stairs",
+                "canoe", "trash", "auction", "flag", "debate", "door", "idle", "unlock",
+                "noble", "wagon", "hint", "nose", "system", "shuffle", "abandon", "march",
+                "tomato", "pizza", "state", "bus", "material", "bean", "dice", "stairs",
             ],
             11: "satoshi",
         },
@@ -816,69 +1116,84 @@ def main():
             {
                 1: 0,
                 10: [
-                    {1: "wpkh([4749f0a2/44'/0'/1']"
-                           "xprv9z8pR5WCGtkZrizgtCUDEXj15QbNYJvdXWYmetaeh8Yup2Z5ZTPa1qDGfunuj"
-                           "Ypc3tRDuNih45hvpvTomHS6nWXEL5UdXQMRB19z8QVj2QR/0/*)",
-                     2: "fakat2wx"}
+                    {
+                        1: "wpkh([4749f0a2/44'/0'/1']xprv9z8pR5WCGtkZrizgtCUDEXj15QbNYJvdXWYmetaeh8Yup2Z5ZTPa1qDGfunujYpc3tRDuNih45hvpvTomHS6nWXEL5UdXQMRB19z8QVj2QR/0/*)",
+                        2: "fakat2wx",
+                    }
                 ],
                 100: {100: "Checking"},
             },
             {
                 1: 1,
                 10: [
-                    {1: "tr([4749f0a2/44'/0'/2']"
-                           "xprv9z8pR5WCGtkZuXEpFAhRKi4kSeDWKD2KYQbiEQd7VPzEke34oUDbJejhZmGkX"
-                           "FGaHUVoXBtvheZSCixb9yNvnzYLRFBah8BQ22xZ22fFftK/0/*)",
-                     2: "mf2a6jp0"}
+                    {
+                        1: "tr([4749f0a2/44'/0'/2']xprv9z8pR5WCGtkZuXEpFAhRKi4kSeDWKD2KYQbiEQd7VPzEke34oUDbJejhZmGkXFGaHUVoXBtvheZSCixb9yNvnzYLRFBah8BQ22xZ22fFftK/0/*)",
+                        2: "mf2a6jp0",
+                    }
                 ],
                 100: {100: "Taproot Savings"},
             },
         ],
     }
 
-    # Test Vector 4: Mixed Wallet with Imported Key and Transactions
     tv4 = {
         0: 1,
         1: 0,
         3: {
             10: [
-                "crumble","radio","orient","frequent","become","disorder",
-                "basic","network","dismiss","person","update","elder",
+                "crumble", "radio", "orient", "frequent", "become", "disorder",
+                "basic", "network", "dismiss", "person", "update", "elder",
             ],
         },
         10: [
             {
                 1: 0,
                 10: [
-                    {1: "wsh(sortedmulti(2,[4749f0a2/44'/0'/1'/0']"
-                           "xpub6Ex8K2t3ZHK3fmFUXBBPwehxHaW7bEDKwZgvEmiZUFTDMk9Y8q3Lu5eXZ2ipo"
-                           "wg5HXq547Fq8oypL6qmZMs6KDNTrnwSQTgcacwqyQwj4kw/0/*,"
-                           "03edf035f83ef86cb13e3b2443852ac48e3275052a6d56e2a7fd40d8466afcb594))",
-                     2: "fchdhf9r"}
+                    {
+                        1: "wsh(sortedmulti(2,[4749f0a2/44'/0'/1'/0']xpub6Ex8K2t3ZHK3fmFUXBBPwehxHaW7bEDKwZgvEmiZUFTDMk9Y8q3Lu5eXZ2ipowg5HXq547Fq8oypL6qmZMs6KDNTrnwSQTgcacwqyQwj4kw/0/*,03edf035f83ef86cb13e3b2443852ac48e3275052a6d56e2a7fd40d8466afcb594))",
+                        2: "fchdhf9r",
+                    }
                 ],
                 100: {100: "Shared Vault"},
             }
         ],
         20: [
-            {1: bytes.fromhex("7a2c156f62ce568058eb3913ed305c02957d7866e89809058ca856827c578456"),
-			 2: bytes.fromhex("020000000001017a2c156f62ce568058eb3913ed305c02957d7866e89809058ca856827c5784560000000000ffffffff028f5d0000000000"
-							  "001600147ed79847b9e696ecae385f0e13e46ae04f4ee2c40000000000000000156a5d1214011400ff7f818cec82d08bc0a88281d2150248"
-							  "3045022100fa875440c25a3d8f3937859d7b10113a9d55c49b04876e9dc4550f7cd77a1eab0220662d55cf01aeef45dd230268ec8af99ec7"
-							  "db94b4e804c5a5d2bb4e9a2ce407e10121020f0ea103b622de90cbcbaf5d794571a648207bcbf35dacf2140a5b5c8fb7c6a100000000"),
-             100: {100: "Test transaction 1 label"}},
-            {1: bytes.fromhex("3af14980a05a9f5fd05860cbbced0be5b7fc6cc10d7057925276d13a04c81c13"),
-			 2: bytes.fromhex("020000000001013af14980a05a9f5fd05860cbbced0be5b7fc6cc10d7057925276d13a04c81c130000000000ffffffff021f600000000000"
-							  "001600147ed79847b9e696ecae385f0e13e46ae04f4ee2c40000000000000000156a5d1214011400ff7f818cec82d08bc0a88281d2150248"
-							  "3045022100a4c02b05113579286944c77ecd7d2e97040571c8f9a5eae3a9ecc27b6b7c564b02200e02126a0785b095a1aa2cc5e09f6dcf58"
-							  "31b2670d7b1bf8c0540ebf1bf5ab810121020f0ea103b622de90cbcbaf5d794571a648207bcbf35dacf2140a5b5c8fb7c6a100000000"),
-             100: {100: "Test transaction 2 label"}},
+            {
+                1: bytes.fromhex("7a2c156f62ce568058eb3913ed305c02957d7866e89809058ca856827c578456"),
+                2: bytes.fromhex(
+                    "020000000001017a2c156f62ce568058eb3913ed305c02957d7866e89809058ca856827c5784560000000000ffffffff028f5d0000000000"
+                    "001600147ed79847b9e696ecae385f0e13e46ae04f4ee2c40000000000000000156a5d1214011400ff7f818cec82d08bc0a88281d2150248"
+                    "3045022100fa875440c25a3d8f3937859d7b10113a9d55c49b04876e9dc4550f7cd77a1eab0220662d55cf01aeef45dd230268ec8af99ec7"
+                    "db94b4e804c5a5d2bb4e9a2ce407e10121020f0ea103b622de90cbcbaf5d794571a648207bcbf35dacf2140a5b5c8fb7c6a100000000"
+                ),
+                100: {100: "Test transaction 1 label"},
+            },
+            {
+                1: bytes.fromhex("3af14980a05a9f5fd05860cbbced0be5b7fc6cc10d7057925276d13a04c81c13"),
+                2: bytes.fromhex(
+                    "020000000001013af14980a05a9f5fd05860cbbced0be5b7fc6cc10d7057925276d13a04c81c130000000000ffffffff021f600000000000"
+                    "001600147ed79847b9e696ecae385f0e13e46ae04f4ee2c40000000000000000156a5d1214011400ff7f818cec82d08bc0a88281d2150248"
+                    "3045022100a4c02b05113579286944c77ecd7d2e97040571c8f9a5eae3a9ecc27b6b7c564b02200e02126a0785b095a1aa2cc5e09f6dcf58"
+                    "31b2670d7b1bf8c0540ebf1bf5ab810121020f0ea103b622de90cbcbaf5d794571a648207bcbf35dacf2140a5b5c8fb7c6a100000000"
+                ),
+                100: {100: "Test transaction 2 label"},
+            },
         ],
     }
 
     vectors = {"tv1": tv1, "tv2": tv2, "tv3": tv3, "tv4": tv4}
-    for name, obj in vectors.items():
-        hex_str = to_hex(obj)
-        print(f"{name} ({len(hex_str)} hex chars):\n{hex_str}\n")
+    for name, payload in vectors.items():
+        try:
+            encoded, _decoded, ok = round_trip_payload(payload)
+            print(f"{name}: VALID")
+            print(f"CBOR ({len(encoded.hex())} hex chars):")
+            print(encoded.hex())
+            print(f"Round-trip successful: {ok}\n")
+        except (ValueError, cbor2.CBORDecodeError) as exc:
+            print(f"{name}: INVALID")
+            print(exc)
+            print()
+
 
 if __name__ == "__main__":
     main()
