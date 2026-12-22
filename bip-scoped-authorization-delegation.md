@@ -682,7 +682,7 @@ following notes explain the choices behind individual rules.
     says “use my sibling.” Its parent is the first hash that commits to
     **which sibling**. Here the same leaf requests `B` in input 1 and `D`
     in input 2.<br>
-    ![Input 1 selects D but exports only its parent R. Input 0 satisfies the request for B, leaving D unresolved.](bip-scoped-authorization-delegation/first-export.svg)<br>
+    ![Input 1 selects D but exports only its parent R. Input 0 satisfies the request for B, leaving D unresolved.](bip-scoped-authorization-delegation/first-export.svg?raw=true)<br>
     Input 1 exports only `R = TapBranch(D, B)`. Input 0 satisfies its
     request for `B`, but input 2's request for `D` remains pending.
     Exporting `D` would let a signature for `B` authorize a spend from
@@ -718,7 +718,7 @@ following notes explain the choices behind individual rules.
     One copy can authorize the other, but they cannot form a cycle.
     Consider two outputs with root `R2 = TapBranch(R1, D)`, where
     `R1 = TapBranch(D, T)`. Both copies of `D` use selector `00`.<br>
-    ![The inner D requests T and exports R1 and R2. The outer D requests R1 and exports only R2.](bip-scoped-authorization-delegation/nested-delegation.svg)<br>
+    ![The inner D requests T and exports R1 and R2. The outer D requests R1 and exports only R2.](bip-scoped-authorization-delegation/nested-delegation.svg?raw=true)<br>
     Select the inner `D` first and the outer `D` second. The outer spend
     requests `R1`. The inner spend exports `R1` and `R2`, both of which
     contain `T`. It clears `R1` but still needs an earlier input to export
