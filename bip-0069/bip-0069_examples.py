@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import binascii
 from functools import cmp_to_key
 
 #returns -1 if barr1 is less, 1 if barr1 is greater, and 0 if equal
@@ -40,7 +39,7 @@ def print_inputs(ordered_input_tuples):
 	print("inputs")
 	index = 0
 	for prev_tx_hash_byte_arr_little_endian, prev_tx_output_index in ordered_input_tuples:
-		prev_tx_hash_hex = binascii.hexlify(bytearray(prev_tx_hash_byte_arr_little_endian))
+		prev_tx_hash_hex = bytes(prev_tx_hash_byte_arr_little_endian).hex()
 		print("%d: %s[%d]" % (index, prev_tx_hash_hex, prev_tx_output_index))
 		index = index + 1
 
@@ -61,7 +60,7 @@ def print_outputs(ordered_output_tuples):
 	print("outputs")
 	index = 0
 	for amount, scriptPubKey_byte_arr in ordered_output_tuples:
-		scriptPubKey_hex = binascii.hexlify(bytearray(scriptPubKey_byte_arr))
+		scriptPubKey_hex = bytes(scriptPubKey_byte_arr).hex()
 		print("%d:\t%d\t%s" % (index, amount, scriptPubKey_hex))
 		index = index + 1
 
@@ -98,10 +97,8 @@ def main():
 	print_outputs(tx_0a6a_sorted_output_tuples)
 
 	#reference data: https://blockchain.info/rawtx/28204cad1d7fc1d199e8ef4fa22f182de6258a3eaafe1bbe56ebdcacd3069a5f thanks @quantabytes!
-	tx_2820_input_tuples = [
-		# (prev_tx_hash_byte_arr_little_endian, prev_tx_output_index)
-		([0x55, 0x60, 0x5d, 0xc6, 0x5f, 0x3c, 0xcc, 0x4d, 0xb1, 0xd8, 0x56, 0x4a, 0x28, 0x04, 0x2b, 0xdb, 0x2c, 0x2b, 0xe3, 0x85, 0xea, 0xb2, 0xeb, 0xea, 0x41, 0x19, 0xee, 0x9c, 0x26, 0x8d, 0x28, 0x35], 0),
-		([0x55, 0x60, 0x5d, 0xc6, 0x5f, 0x3c, 0xcc, 0x4d, 0xb1, 0xd8, 0x56, 0x4a, 0x28, 0x04, 0x2b, 0xdb, 0x2c, 0x2b, 0xe3, 0x85, 0xea, 0xb2, 0xeb, 0xea, 0x41, 0x19, 0xee, 0x9c, 0x26, 0x8d, 0x28, 0x35], 1)] #duplicate prev_tx_hash
+	tx_2820_prev_tx_hash = bytes.fromhex("35288d269cee1941eaebb2ea85e32b42cdb2b04284a56d8b14dcc3f5c65d6055")
+	tx_2820_input_tuples = [(tx_2820_prev_tx_hash, 0), (tx_2820_prev_tx_hash, 1)]
 
 	print("\ntx 28204cad1d7fc1d199e8ef4fa22f182de6258a3eaafe1bbe56ebdcacd3069a5f")
 	tx_2820_sorted_input_tuples = sort_inputs(tx_2820_input_tuples)
