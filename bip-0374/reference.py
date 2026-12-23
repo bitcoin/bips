@@ -45,7 +45,7 @@ def dleq_generate_proof(
     assert len(r) == 32
     if not (0 < a < GE.ORDER):
         return None
-    if B.infinity:
+    if B.infinity or G.infinity:
         return None
     if m is not None:
         assert len(m) == 32
