@@ -469,8 +469,9 @@ def negative_structure_tests() -> None:
     leaf_c = {"leafVersion": 0xC0, "script": "53"}
 
     # A ternary branch must be refused, never reduced to its first two children.
+    ternary: ScriptTree = [leaf_a, leaf_b, leaf_c]
     try:
-        compute_merkle_root([leaf_a, leaf_b, leaf_c])
+        compute_merkle_root(ternary)
         raise SystemExit("FAILED: ternary branch accepted")
     except ValueError:
         passed += 1
@@ -505,7 +506,7 @@ def negative_structure_tests() -> None:
             passed += 1
 
     # collect_leaf_hashes applies the same structure checks as compute_merkle_root.
-    for bad_tree in ([leaf_a, leaf_b, leaf_c], tree, shallow):
+    for bad_tree in (ternary, tree, shallow):
         try:
             collect_leaf_hashes(bad_tree)
             raise SystemExit("FAILED: collect_leaf_hashes accepted a malformed tree")
@@ -516,7 +517,7 @@ def negative_structure_tests() -> None:
     passed += 1
 
     # walk_script_tree_paths applies the same structure and depth checks, including under python -O.
-    for bad_tree in ([leaf_a, leaf_b, leaf_c], tree, shallow):
+    for bad_tree in (ternary, tree, shallow):
         try:
             walk_script_tree_paths(bad_tree)
             raise SystemExit("FAILED: walk_script_tree_paths accepted a malformed tree")
@@ -535,13 +536,13 @@ def negative_structure_tests() -> None:
         (leaf_a, 0.5),
         (leaf_a, CONTROL_MAX_NODE_COUNT + 1),
     ):
-        for attempt in (
+        for check in (
             lambda t=target, d=bad_depth: compute_merkle_root(t, d),
             lambda t=target, d=bad_depth: collect_leaf_hashes(t, d),
             lambda t=target, d=bad_depth: walk_script_tree_paths(t, depth=d),
         ):
             try:
-                attempt()
+                check()
                 raise SystemExit(f"FAILED: invalid depth {bad_depth!r} accepted")
             except ValueError:
                 passed += 1
