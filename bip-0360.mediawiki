@@ -238,6 +238,8 @@ A P2MR output is a native SegWit output (see [[bip-0141.mediawiki|BIP 141]]) wit
 ** If ''q &ne; r'', fail.
 ** Execute the script, according to the script rules specified in BIP 342, using the witness stack elements excluding the script ''s'', the control block ''c'', and the annex ''a'' if present, as initial stack. This implies that for the future leaf versions (non-''0xC0'') the execution must succeed.
 
+As in [[bip-0341.mediawiki|BIP 341]], these rules set no minimum size for the script ''s'': the tapleaf hash is defined for an empty ''s'', and an empty script is a valid leaf. An empty script executes no opcodes, so under the [[bip-0342.mediawiki|BIP 342]] rules (leaf version 0xC0), it succeeds if and only if the initial stack is a single element of at most 520 bytes that evaluates to true. An output that commits to an empty leaf script can therefore be spent by anyone who knows the Merkle path to that leaf (or by anyone at all for a single-leaf tree). See [[#empty-leaf-scripts|Empty leaf scripts]] for how implementations should handle such leaves.
+
 The steps above follow the script path spend logic from [[bip-0341.mediawiki|BIP 341]] with the following changes:
 
 * The witness program is the Merkle root of the script tree and not a tweaked public key. This means that we skip directly to the BIP 341 script path validation.
@@ -316,6 +318,24 @@ Combined with P2MR, post-quantum signature schemes can provide comprehensive qua
 
 That said, protection against long exposure quantum attacks alone should not be underestimated. It's unlikely that early CRQCs will be fast enough to perform short exposure attacks, making preparedness against long exposure attacks more time-critical.
 
+===Empty leaf scripts===
+
+An empty leaf script is valid (see [[#script-validation|Script Validation]]) and needs no key or signature to spend: the witness is one true stack element, the empty script and the control block. Anyone who knows the Merkle path to such a leaf can therefore spend the output. That path stops being private the first time another leaf next to it is spent, because the control block of that spend carries the hash of the empty leaf and the revealed script gives the rest. That spend itself can be replaced, while unconfirmed, by one through the empty leaf, and any later output with the same scriptPubKey can be taken by any observer.
+
+For leaf version 0xC0 the tapleaf hash of the empty script is the constant
+
+<code>83d956a5b36109f8f667aa9b366e8479942e32396455b5f43b6df917768e4d45</code>
+
+so the case is detectable wherever leaf hashes are visible, and implementations are expected to use that:
+
+* Software that builds a script tree, or imports one, should reject an empty leaf script unless the user explicitly asks for it. It must not produce one as a default, placeholder or padding leaf.
+* Software that verifies or signs a spend should warn when an element of the control block's Merkle path equals this constant: the output being spent had an anyone-can-spend leaf, and its scriptPubKey must not be funded again.
+* A witness program equal to this constant is a single-leaf tree that holds only the empty script, that is <code>OP_2 OP_PUSHBYTES_32 83d9...4d45</code> (<code>bc1zs0v4dfdnvyyl3an842dnvm5y0x2zuv3ev32mtapmdhu3wa5wf4zsz5f0as</code> on mainnet). Anyone can spend it with no further information, and wallets should refuse to pay to it.
+
+This check cannot be made from a scriptPubKey alone when the empty leaf sits deeper in the tree, since the Merkle root hides its leaves. It protects the party that builds or imports the tree, which is the party able to avoid the mistake.
+
+The test vectors cover this case: a construction vector with an empty leaf script, a valid spend through it without any key, and three invalid spends that fix the only accepted initial stack (see [[#test-vectors-and-reference-code|Test Vectors and Reference Code]]).
+
 ==Security Considerations for Post-Quantum Signature Schemes==
 
 While this proposal does not include the introduction of post-quantum signature schemes, we think it's worth commenting on security considerations related to this possibility.
@@ -331,6 +351,10 @@ Test vector data for creation of P2MR UTXOs can be found [https://github.com/bit
 These test vectors build off of the test vectors for [[bip-0341.mediawiki|BIP 341]] (Taproot). One important distinction is that the P2MR test vectors do not include keypath spend scenarios.
 
 Also included is a [https://github.com/bitcoin/bips/tree/master/bip-0360/ref-impl/python python implementation]. One of its tests demonstrates a tapscript that requires a secp256k1 signature to spend the P2MR UTXO (modeled after one of the extremely valuable examples provided by [https://learnmeabitcoin.com/technical/upgrades/taproot/#example-3-script-path-spend-signature this Taproot script path spend example]. Similar to BIP 341 test vectors, all signatures are created with an all-zero (0x0000...0000) [[bip-0340.mediawiki|BIP 340]] auxiliary randomness array.
+
+Spend-path test vectors, valid and invalid, can be found [https://github.com/bitcoin/bips/blob/master/bip-0360/ref-impl/common/tests/data/p2mr_spending.json here]. They include the empty leaf script cases described in [[#empty-leaf-scripts|Empty leaf scripts]]: the construction vector <code>p2mr_empty_leaf_script</code> is spent through its empty leaf with the witness <code>[01, (empty script), control block]</code>, and the <code>p2mr_spend_empty_leaf_*</code> vectors show that an empty initial stack, a false element or more than one element are rejected.
+
+The python implementation exposes the hash of the empty leaf script as <code>EMPTY_LEAF_HASH</code> and a helper, <code>has_empty_leaf_script</code>, that reports whether a script tree contains one. It also runs structure tests that are not part of the JSON test vector data: malformed script trees must be rejected at construction, the control blocks of a tree containing an empty leaf script must commit to the Merkle root, and such a tree must be detected.
 
 ==Related Work==
 

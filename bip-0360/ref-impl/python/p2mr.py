@@ -28,6 +28,10 @@ MAX_COMPACT_SIZE = 2**64 - 1
 # may sit deeper than 128 branches, or its control block is consensus-invalid.
 CONTROL_MAX_NODE_COUNT = 128
 
+# Tapleaf hash of the empty script under leaf version 0xC0. A leaf with this hash
+# can be spent by anyone who knows its Merkle path (see Security in the BIP).
+EMPTY_LEAF_HASH = bytes.fromhex("83d956a5b36109f8f667aa9b366e8479942e32396455b5f43b6df917768e4d45")
+
 # A script tree node is either a leaf (dict) or a branch (list of nodes)
 ScriptTree = Union[Dict[str, Any], List["ScriptTree"]]
 
@@ -438,9 +442,19 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
         return False
 
 
-def negative_structure_tests() -> None:
-    """Malformed trees must raise -- never silently return a wrong root -- including under python -O."""
-    print("\nRunning negative structure tests...")
+def has_empty_leaf_script(tree: ScriptTree) -> bool:
+    """True if the tree contains an empty tapscript (0xC0) leaf, which anyone can spend."""
+    return EMPTY_LEAF_HASH in collect_leaf_hashes(tree)
+
+
+def structure_tests() -> None:
+    """Structure checks that are not in the JSON vectors, including under python -O.
+
+    Malformed trees must raise, never silently return a wrong root. A tree that
+    contains an empty leaf script is valid and must be constructible, and must
+    be detectable so that callers can refuse or warn.
+    """
+    print("\nRunning structure tests...")
     leaf_a = {"leafVersion": 0xC0, "script": "51"}
     leaf_b = {"leafVersion": 0xC0, "script": "52"}
     leaf_c = {"leafVersion": 0xC0, "script": "53"}
@@ -480,7 +494,32 @@ def negative_structure_tests() -> None:
         except ValueError:
             pass
 
-    print("4/4 negative structure tests passed.")
+    # An empty leaf script is consensus-valid: its tapleaf hash is a fixed value
+    # and both control blocks of a two-leaf tree commit to the Merkle root.
+    if tapleaf_hash(b"", 0xC0) != EMPTY_LEAF_HASH:
+        raise SystemExit("FAILED: wrong tapleaf hash for the empty script")
+    empty = {"leafVersion": 0xC0, "script": ""}
+    tree = [leaf_a, empty]
+    root = compute_merkle_root(tree)
+    cb = compute_control_block(0, tree)  # spends leaf_a: its sibling is the empty leaf
+    if len(cb) != 33 or cb[0] != 0xC1 or cb[1:33] != EMPTY_LEAF_HASH:
+        raise SystemExit("FAILED: wrong control block next to an empty leaf script")
+    if tapbranch_hash(tapleaf_hash(bytes.fromhex("51"), 0xC0), cb[1:33]) != root:
+        raise SystemExit("FAILED: sibling of an empty leaf script not constructible")
+    cb = compute_control_block(1, tree)  # spends the empty leaf
+    if len(cb) != 33 or cb[0] != 0xC1:
+        raise SystemExit("FAILED: wrong control block for an empty leaf script")
+    if tapbranch_hash(EMPTY_LEAF_HASH, cb[1:33]) != root:
+        raise SystemExit("FAILED: empty leaf script not constructible")
+
+    # Such a tree must be detectable. The same script under another leaf version
+    # is a different leaf and is not flagged.
+    if not has_empty_leaf_script(tree) or not has_empty_leaf_script(empty):
+        raise SystemExit("FAILED: empty leaf script not detected")
+    if has_empty_leaf_script([leaf_a, leaf_b]) or has_empty_leaf_script({"leafVersion": 0xFA, "script": ""}):
+        raise SystemExit("FAILED: empty leaf script detected where there is none")
+
+    print("6/6 structure tests passed.")
 
 
 def BIP360_tests() -> None:
@@ -496,7 +535,7 @@ def BIP360_tests() -> None:
         passed = sum(run_single_test(v, i + 1) for i, v in enumerate(test_vectors))
         failed += len(test_vectors) - passed
         print(f"\n{passed}/{len(test_vectors)} BIP-360 tests passed successfully.")
-    negative_structure_tests()
+    structure_tests()
     if failed:
         raise SystemExit(f"BIP-360 test vectors failed: {failed}")
 
