@@ -92,7 +92,7 @@ Where integer keys are used for the on-the-wire format, string keys are used for
 |-
 | 31..99 || - || any || A reserved extension range. || No
 |-
-| 100 || metadata || map || Wallet-global metadata, including a mapping for BIP329 labels. Its complete structure is defined in the '''Metadata Map''' section and CDDL schema below. || No
+| 100 || wallet-metadata || map || Wallet-global metadata, including a mapping for BIP329 labels. Its complete structure is defined in the '''Metadata Map''' section and CDDL schema below. || No
 |}
 
 '''Notes'''
@@ -237,7 +237,7 @@ This map defines a specific unspent transaction output (UTXO) that the wallet co
 |-
 | 6..99 || - || any || A reserved extension range. || No
 |-
-| 100 || metadata || map || UTXO-specific metadata. Its complete structure is defined in the '''Metadata Map''' section and CDDL schema below. || No
+| 100 || utxo-metadata || map || UTXO-specific metadata. Its complete structure is defined in the '''Metadata Map''' section and CDDL schema below. || No
 |}
 
 '''Notes'''
@@ -270,7 +270,7 @@ The metadata maps share a common set of fields, defined in the table below, and 
 
 '''Notes'''
 
-* See [[#wallet-payload-cddl|Wallet Payload CDDL]] for more information on how the metadata map is extended by each wallet, account, descriptor, transaction and address element.
+* See [[#wallet-payload-cddl|Wallet Payload CDDL]] for more information on how the common metadata map is extended by each wallet, account, descriptor, transaction, UTXO and address element.
 
 === CBOR Tag Assignment ===
 
@@ -315,15 +315,26 @@ role-type    = 0 / 1          ; 0=receive,1=change
 
 txid-type = bstr .size 32
 
-p2pkh-address = tstr .size (25..34)
-p2sh-address = tstr .size (25..34)
-segwit-address = tstr .size (14..90)   ; SegWit v0 (Bech32)
-taproot-address = tstr .size (14..90)  ; SegWit v1 (Bech32m / P2TR)
+p2pkh-address-type =
+    ((tstr .size (25..34)) .and (tstr .regexp "1[1-9A-HJ-NP-Za-km-z]{24,33}")) /
+    ((tstr .size (25..34)) .and (tstr .regexp "[mn][1-9A-HJ-NP-Za-km-z]{24,33}"))
 
-address-type = p2pkh-address /
-               p2sh-address /
-               segwit-address /
-               taproot-address
+p2sh-address-type =
+    ((tstr .size (25..34)) .and (tstr .regexp "3[1-9A-HJ-NP-Za-km-z]{24,33}")) /
+    ((tstr .size (25..34)) .and (tstr .regexp "2[1-9A-HJ-NP-Za-km-z]{24,33}"))
+
+segwit-address-type =
+    ((tstr .size (14..90)) .and (tstr .regexp "bc1q[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,86}")) /   ; mainnet SegWit v0 (Bech32)
+    ((tstr .size (14..90)) .and (tstr .regexp "tb1q[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,86}"))     ; testnet/signet SegWit v0 (Bech32)
+
+taproot-address-type =
+    ((tstr .size (14..90)) .and (tstr .regexp "bc1p[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,86}")) /   ; mainnet SegWit v1 (Bech32m / P2TR)
+    ((tstr .size (14..90)) .and (tstr .regexp "tb1p[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,86}"))     ; testnet/signet SegWit v1 (Bech32m / P2TR)
+
+address-type = p2pkh-address-type /
+               p2sh-address-type /
+               segwit-address-type /
+               taproot-address-type
 
 ; BIP-39 mnemonic
 mnemonic-type = [12*12 tstr] /
@@ -343,6 +354,14 @@ passphrase-type = tstr
 
 ; 512-bit binary seed as per BIP-39
 seed-type = bstr .size 64
+
+; Bitcoin output descriptor (with optional BIP-380 checksum)
+descriptor-type =
+    (tstr .size (5..4096)) .and
+    (tstr .regexp "(pk|pkh|wpkh|sh|qsh|tr|multi|sortedmulti|combo|raw|addr)\\([0-9a-zA-Z()\\[\\]/,'*._-]+\\)(#[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8})?")
+
+; 8-character checksum string using Bech32 charset
+checksum-type = (tstr .size 8) .and (tstr .regexp "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}")
 
 ; ==========================
 ; Wallet roots (mnemonic / seed / entropy)
@@ -380,12 +399,9 @@ account = {
 ; Descriptors
 ; ==========================
 
-; A checksum: 8-character string using Bech32 charset
-checksum = tstr .size 8 ; .pattern "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}"
-
 descriptor = {
-    1: tstr,                    ; script
-    ? 2: checksum,              ; checksum
+    1: descriptor-type,         ; script
+    ? 2: checksum-type,         ; checksum
     ? 10: [+ address],          ; addresses
     ; * 11..99 => any,          ; reserved extension range
     ? 100: descriptor-metadata  ; descriptor metadata
@@ -801,15 +817,26 @@ role-type    = 0 / 1          ; 0=receive,1=change
 
 txid-type = bstr .size 32
 
-p2pkh-address = tstr .size (25..34)
-p2sh-address = tstr .size (25..34)
-segwit-address = tstr .size (14..90)   ; SegWit v0 (Bech32)
-taproot-address = tstr .size (14..90)  ; SegWit v1 (Bech32m / P2TR)
+p2pkh-address-type =
+    ((tstr .size (25..34)) .and (tstr .regexp "1[1-9A-HJ-NP-Za-km-z]{24,33}")) /
+    ((tstr .size (25..34)) .and (tstr .regexp "[mn][1-9A-HJ-NP-Za-km-z]{24,33}"))
 
-address-type = p2pkh-address /
-               p2sh-address /
-               segwit-address /
-               taproot-address
+p2sh-address-type =
+    ((tstr .size (25..34)) .and (tstr .regexp "3[1-9A-HJ-NP-Za-km-z]{24,33}")) /
+    ((tstr .size (25..34)) .and (tstr .regexp "2[1-9A-HJ-NP-Za-km-z]{24,33}"))
+
+segwit-address-type =
+    ((tstr .size (14..90)) .and (tstr .regexp "bc1q[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,86}")) /   ; mainnet SegWit v0 (Bech32)
+    ((tstr .size (14..90)) .and (tstr .regexp "tb1q[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,86}"))     ; testnet/signet SegWit v0 (Bech32)
+
+taproot-address-type =
+    ((tstr .size (14..90)) .and (tstr .regexp "bc1p[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,86}")) /   ; mainnet SegWit v1 (Bech32m / P2TR)
+    ((tstr .size (14..90)) .and (tstr .regexp "tb1p[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,86}"))     ; testnet/signet SegWit v1 (Bech32m / P2TR)
+
+address-type = p2pkh-address-type /
+               p2sh-address-type /
+               segwit-address-type /
+               taproot-address-type
 
 ; BIP-39 mnemonic
 mnemonic-type = [12*12 tstr] /
@@ -829,6 +856,14 @@ passphrase-type = tstr
 
 ; 512-bit binary seed as per BIP-39
 seed-type = bstr .size 64
+
+; Bitcoin output descriptor (with optional BIP-380 checksum)
+descriptor-type =
+    (tstr .size (5..4096)) .and
+    (tstr .regexp "(pk|pkh|wpkh|sh|qsh|tr|multi|sortedmulti|combo|raw|addr)\\([0-9a-zA-Z()\\[\\]/,'*._-]+\\)(#[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8})?")
+
+; 8-character checksum string using Bech32 charset
+checksum-type = (tstr .size 8) .and (tstr .regexp "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}")
 
 ; ==========================
 ; Wallet roots (mnemonic / seed / entropy)
@@ -866,12 +901,9 @@ account = {
 ; Descriptors
 ; ==========================
 
-; A checksum: 8-character string using Bech32 charset
-checksum = tstr .size 8 ; .pattern "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}"
-
 descriptor = {
-    1: tstr,                    ; script
-    ? 2: checksum,              ; checksum
+    1: descriptor-type,         ; script
+    ? 2: checksum-type,         ; checksum
     ? 10: [+ address],          ; addresses
     ; * 11..99 => any,          ; reserved extension range
     ? 100: descriptor-metadata  ; descriptor metadata
