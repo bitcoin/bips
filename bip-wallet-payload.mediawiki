@@ -200,23 +200,82 @@ The fields available within <code>address-metadata</code> are defined in the Wal
 
 === Transactions Map ===
 
-This map defines a single transaction. This map stores a simple txid but can optionally also contain all the on-chain data necessary to verify and display the transaction, including its inputs and outputs.
+This map defines a single Bitcoin transaction. It contains the transaction ID and MAY include the raw transaction bytes, wallet-specific annotations for individual inputs and outputs and transaction-level metadata.
+
+The raw transaction contains the underlying Bitcoin transaction data, including its inputs and outputs. Rather than duplicating this information, the optional input and output annotation arrays reference individual transaction components by their zero-based indices. This allows implementations to preserve wallet-specific information, such as labels and change-output identification, without duplicating blockchain data.
 
 {| class="wikitable"
 ! Integer Key !! String Key !! Type !! Description !! Required
 |-
-| 1 || txid || bstr || The ID of the transaction. || Yes
+| 1 || txid || bstr || The 32-byte transaction ID (txid). || Yes
 |-
-| 2 || raw_tx || bstr || The raw transaction byte stream || No
+| 2 || raw_tx || bstr || The raw serialised Bitcoin transaction. || No
 |-
-| 3..99 || - || any || A reserved extension range. || No
+| 10 || transaction-inputs || [+ map] || An optional array of input annotation maps. Each entry references an input in the raw transaction by its zero-based input index (vin). Entries MAY contain input-specific metadata. || No
 |-
-| 100 || transaction-metadata || map || Transaction-specific metadata, such as a user-friendly `label`. Its complete structure is defined in the '''Metadata Map''' section and CDDL schema below. || No
+| 20 || transaction-outputs || [+ map] || An optional array of output annotation maps. Each entry references an output in the raw transaction by its zero-based output index (vout). Entries MAY contain output-specific metadata. || No
+|-
+| 21..99 || - || any || A reserved extension range. || No
+|-
+| 100 || transaction-metadata || map || Transaction-specific metadata, such as a user-friendly label, confirmation count, fee or RBF status. Its complete structure is defined in the '''Metadata Map''' section and CDDL schema below. || No
+|}
+
+==== Transaction Input Annotation Map ====
+
+An input annotation map associates wallet-specific metadata with an individual input in a transaction. It references the input using its zero-based index (vin), rather than duplicating the input data already contained in the raw transaction.
+
+The <code>transaction-input</code> array MAY contain annotations for only selected inputs. It is not required to contain an entry for every input in the transaction.
+
+{| class="wikitable"
+! Integer Key !! String Key !! Type !! Description !! Required
+|-
+| 1 || index || uint || Zero-based index (vin) identifying the input within the raw transaction. || Yes
+|-
+| 2..99 || - || any || A reserved extension range. || No
+|-
+| 100 || transaction-input-metadata || map || Input-specific metadata, including labels and other user-defined annotations. Its common fields are defined in the '''Metadata Map''' section and CDDL schema below. || No
+|}
+
+==== Transaction Output Annotation Map ====
+
+An output annotation map associates wallet-specific metadata with an individual output in a transaction. It references the output using its zero-based index (vout), rather than duplicating the output data already contained in the raw transaction.
+
+The <code>transaction-output</code> array MAY contain annotations for only selected outputs. It is not required to contain an entry for every output in the transaction.
+
+{| class="wikitable"
+! Integer Key !! String Key !! Type !! Description !! Required
+|-
+| 1 || index || uint || Zero-based index (vout) identifying the output within the raw transaction. || Yes
+|-
+| 2..99 || - || any || A reserved extension range. || No
+|-
+| 100 || transaction-output-metadata || map || Output-specific metadata, including labels, change-output identification and wallet ownership information. Its complete structure is defined in the '''Metadata Map''' section and CDDL schema below. || No
+|}
+
+The <code>transaction-output-metadata</code> map extends the common metadata fields with the following optional fields:
+
+{| class="wikitable"
+! Integer Key !! String Key !! Type !! Description !! Required
+|-
+| 200 || is_change || bool || Indicates whether the output is identified as a change output belonging to the wallet. || No
+|-
+| 201 || is_mine || bool || Indicates whether the output is owned by the wallet. || No
+|-
+| 202 || spendable || bool || Indicates whether the output is considered spendable by the wallet. || No
+|-
+| 203..299 || - || any || A reserved extension range. || No
 |}
 
 '''Notes'''
 
-* The 32-byte raw binary <code>txid</code> '''MUST''' be stored as raw bytes in the internal serialisation order used in blocks and transactions
+* The 32-byte raw binary <code>txid</code> MUST be stored as raw bytes in the internal serialisation order used in blocks and transactions.
+* Input and output indices MUST be zero-based and MUST reference the corresponding input or output position in the raw transaction when <code>raw_tx</code> is present.
+* Input annotation indices MUST be unique within the <code>inputs</code> array. Output annotation indices MUST be unique within the <code>outputs</code> array.
+* Annotation arrays MAY be sparse and MAY contain entries for only those inputs or outputs for which wallet-specific metadata is available.
+* When <code>raw_tx</code> is present, implementations MUST verify that annotation indices refer to existing transaction inputs or outputs.
+* The absence of an input or output annotation MUST NOT be interpreted as evidence that the corresponding input or output has no associated wallet-specific information.
+* When both raw transaction data and annotations are present, the raw transaction provides the underlying Bitcoin transaction data, while the annotation maps preserve wallet-specific information.
+* The input and output annotation arrays are OPTIONAL. Implementations that do not support these annotations MAY omit them entirely.
 
 === UTXO Map ===
 
@@ -306,14 +365,19 @@ wallet-payload-map = {
 ; Basic types
 ; ==========================
 
+epoch-seconds = #6.1(uint)    ; UTC timestamp in seconds
+
+uint16 = uint .le 65535
 uint32 = uint .le 4294967295
 uint64 = uint .le 18446744073709551615
-epoch-seconds = #6.1(uint)    ; UTC timestamp in seconds
+
+satoshi-type = uint .le 2100000000000000
 
 network-type = 0 / 1 / 2 / 3  ; 0=mainnet,1=testnet,2=signet,3=regtest
 role-type    = 0 / 1          ; 0=receive,1=change
 
 txid-type = bstr .size 32
+txraw-type = bstr .size (2..4000000)
 
 p2pkh-address-type =
     ((tstr .size (25..34)) .and (tstr .regexp "1[1-9A-HJ-NP-Za-km-z]{24,33}")) /
@@ -413,9 +477,31 @@ descriptor = {
 
 transaction = {
     1: txid-type,                  ; txid
-    ? 2: bstr .size (2..4000000),  ; raw transaction bytes
-    ; * 3..99 => any,              ; reserved extension range
+    ? 2: txraw-type,               ; raw transaction bytes
+    ? 10: [+ transaction-input],   ; optional input annotations
+    ? 20: [+ transaction-output],  ; optional output annotations
+    ; * 21..99 => any,             ; reserved extension range
     ? 100: transaction-metadata    ; transaction metadata
+}
+
+; ==========================
+; Transaction input annotation
+; ==========================
+
+transaction-input = {
+    1: uint16,                        ; input index (vin)
+    ; * 2..99 => any,                 ; reserved extension range
+    ? 100: transaction-input-metadata ; input metadata
+}
+
+; ==========================
+; Transaction output annotation
+; ==========================
+
+transaction-output = {
+    1: uint16,                          ; output index (vout)
+    ; * 2..99 => any,                   ; reserved extension range
+    ? 100: transaction-output-metadata  ; output metadata
 }
 
 ; ==========================
@@ -425,7 +511,7 @@ transaction = {
 utxo = {
     1: txid-type,               ; txid
     2: uint32,                  ; vout
-    3: uint64,                  ; amount (sats)
+    3: satoshi-type,            ; amount (sats)
     4: bstr .size (10..10000),  ; script_pubkey
     ? 5: address-type,          ; address string
     ; * 6..99 => any,           ; reserved extension range
@@ -503,11 +589,32 @@ descriptor-metadata = {
 transaction-metadata = {
     common-metadata,
     ? 200: uint32,         ; confirmations
-    ? 201: uint64,         ; fee paid
+    ? 201: satoshi-type,   ; fee paid
     ? 202: bool,           ; rbf
     ? 203: bool,           ; abandoned/conflicted
     ? 204: bool,           ; outgoing
     ; * 205..299 => any    ; reserved extension range
+}
+
+; ==========================
+; Transaction input metadata
+; ==========================
+
+transaction-input-metadata = {
+    common-metadata,
+    ; * 200..299 => any           ; reserved extension range
+}
+
+; ==========================
+; Transaction output metadata
+; ==========================
+
+transaction-output-metadata = {
+    common-metadata,
+    ? 200: bool,                 ; change output
+    ? 201: bool,                 ; wallet-owned output
+    ? 202: bool,                 ; spendable
+    ; * 203..299 => any,         ; reserved extension range
 }
 
 ; ==========================
@@ -809,14 +916,19 @@ wallet-payload-map = {
 ; Basic types
 ; ==========================
 
+epoch-seconds = #6.1(uint)    ; UTC timestamp in seconds
+
+uint16 = uint .le 65535
 uint32 = uint .le 4294967295
 uint64 = uint .le 18446744073709551615
-epoch-seconds = #6.1(uint)    ; UTC timestamp in seconds
+
+satoshi-type = uint .le 2100000000000000
 
 network-type = 0 / 1 / 2 / 3  ; 0=mainnet,1=testnet,2=signet,3=regtest
 role-type    = 0 / 1          ; 0=receive,1=change
 
 txid-type = bstr .size 32
+txraw-type = bstr .size (2..4000000)
 
 p2pkh-address-type =
     ((tstr .size (25..34)) .and (tstr .regexp "1[1-9A-HJ-NP-Za-km-z]{24,33}")) /
@@ -916,9 +1028,31 @@ descriptor = {
 
 transaction = {
     1: txid-type,                  ; txid
-    ? 2: bstr .size (2..4000000),  ; raw transaction bytes
-    ; * 3..99 => any,              ; reserved extension range
+    ? 2: txraw-type,               ; raw transaction bytes
+    ? 10: [+ transaction-input],   ; optional input annotations
+    ? 20: [+ transaction-output],  ; optional output annotations
+    ; * 21..99 => any,             ; reserved extension range
     ? 100: transaction-metadata    ; transaction metadata
+}
+
+; ==========================
+; Transaction input annotation
+; ==========================
+
+transaction-input = {
+    1: uint16,                        ; input index (vin)
+    ; * 2..99 => any,                 ; reserved extension range
+    ? 100: transaction-input-metadata ; input metadata
+}
+
+; ==========================
+; Transaction output annotation
+; ==========================
+
+transaction-output = {
+    1: uint16,                          ; output index (vout)
+    ; * 2..99 => any,                   ; reserved extension range
+    ? 100: transaction-output-metadata  ; output metadata
 }
 
 ; ==========================
@@ -928,7 +1062,7 @@ transaction = {
 utxo = {
     1: txid-type,               ; txid
     2: uint32,                  ; vout
-    3: uint64,                  ; amount (sats)
+    3: satoshi-type,            ; amount (sats)
     4: bstr .size (10..10000),  ; script_pubkey
     ? 5: address-type,          ; address string
     ; * 6..99 => any,           ; reserved extension range
@@ -1006,11 +1140,32 @@ descriptor-metadata = {
 transaction-metadata = {
     common-metadata,
     ? 200: uint32,         ; confirmations
-    ? 201: uint64,         ; fee paid
+    ? 201: satoshi-type,   ; fee paid
     ? 202: bool,           ; rbf
     ? 203: bool,           ; abandoned/conflicted
     ? 204: bool,           ; outgoing
     ; * 205..299 => any    ; reserved extension range
+}
+
+; ==========================
+; Transaction input metadata
+; ==========================
+
+transaction-input-metadata = {
+    common-metadata,
+    ; * 200..299 => any           ; reserved extension range
+}
+
+; ==========================
+; Transaction output metadata
+; ==========================
+
+transaction-output-metadata = {
+    common-metadata,
+    ? 200: bool,                 ; change output
+    ? 201: bool,                 ; wallet-owned output
+    ? 202: bool,                 ; spendable
+    ; * 203..299 => any,         ; reserved extension range
 }
 
 ; ==========================
