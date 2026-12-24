@@ -465,10 +465,7 @@ def negative_structure_tests() -> None:
     deepest = tree
 
     tree = [tree, leaf_b]  # depth 129: consensus-invalid
-    for attempt in (
-        lambda: compute_merkle_root(tree, 0),
-        lambda: compute_control_block(0, tree),
-    ):
+    for attempt in (lambda: compute_merkle_root(tree, 0), lambda: compute_control_block(0, tree)):
         try:
             attempt()
             raise SystemExit("FAILED: >128-deep tree accepted")
@@ -479,16 +476,12 @@ def negative_structure_tests() -> None:
     # subtree reaches depth 129: compute_merkle_root refuses this tree, so
     # compute_control_block must refuse it too.
     shallow: ScriptTree = [leaf_c, deepest]  # leaf_c at depth 1, leaf_a at depth 129
-    for attempt in (
-        lambda: compute_merkle_root(shallow, 0),
-        lambda: compute_control_block(0, shallow),
-    ):
+    for attempt in (lambda: compute_merkle_root(shallow, 0), lambda: compute_control_block(0, shallow)):
         try:
             attempt()
             raise SystemExit("FAILED: tree with a >128-deep sibling subtree accepted")
         except ValueError:
             pass
-
     print("4/4 negative structure tests passed.")
 
 
