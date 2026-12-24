@@ -347,7 +347,7 @@ def collect_control_blocks(script_tree: ScriptTree) -> List[bytes]:
 
 
 def extract_test_data(v: Dict[str, Any]) -> Dict[str, Any]:
-    """Extract test data from a test vector; omitted expected keys become _MISSING."""
+    """Extract test data from a test vector; omitted optional expected keys become _MISSING."""
     given = v.get("given", {})
     intermediary = v.get("intermediary", {})
     expected = v.get("expected", {})
