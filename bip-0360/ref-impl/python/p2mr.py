@@ -460,6 +460,11 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
         return False
 
 
+# Fixed counts, so a dropped case fails instead of printing a smaller total.
+NEGATIVE_STRUCTURE_TEST_COUNT = 36
+EMPTY_EXPECTATION_TEST_COUNT = 7
+
+
 def negative_structure_tests() -> None:
     """Malformed trees must raise -- never silently return a wrong root -- including under python -O."""
     print("\nRunning negative structure tests...")
@@ -557,7 +562,18 @@ def negative_structure_tests() -> None:
         raise SystemExit("FAILED: walk_script_tree_paths rejected a leaf at depth 128")
     passed += 1
 
-    print(f"{passed}/{passed} negative structure tests passed.")
+    # collect_control_blocks is the path run_single_test uses for the
+    # construction vectors, so it must respect the same depth limit.
+    cbs = collect_control_blocks(deepest)
+    if len(cbs) != CONTROL_MAX_NODE_COUNT + 1 or max(len(cb) for cb in cbs) != 1 + 32 * CONTROL_MAX_NODE_COUNT:
+        raise SystemExit("FAILED: collect_control_blocks mishandled a depth-128 tree")
+    passed += 1
+
+    if passed != NEGATIVE_STRUCTURE_TEST_COUNT:
+        raise SystemExit(
+            f"FAILED: {passed} negative structure tests ran, expected {NEGATIVE_STRUCTURE_TEST_COUNT}"
+        )
+    print(f"{passed}/{NEGATIVE_STRUCTURE_TEST_COUNT} negative structure tests passed.")
 
 
 def empty_expectation_tests(base: Dict[str, Any]) -> None:
@@ -583,7 +599,11 @@ def empty_expectation_tests(base: Dict[str, Any]) -> None:
             if not run_single_test(missing, 0):
                 raise SystemExit(f"FAILED: missing expected {key} was not skipped")
         passed += 1
-    print(f"{passed}/{passed} empty and null expectation tests passed.")
+    if passed != EMPTY_EXPECTATION_TEST_COUNT:
+        raise SystemExit(
+            f"FAILED: {passed} empty and null expectation tests ran, expected {EMPTY_EXPECTATION_TEST_COUNT}"
+        )
+    print(f"{passed}/{EMPTY_EXPECTATION_TEST_COUNT} empty and null expectation tests passed.")
 
 
 def BIP360_tests() -> None:
