@@ -80,9 +80,9 @@ def serialize_varbytes(b: bytes) -> bytes:
 #
 # P2MR-specific Functions
 #
-def tapleaf_hash(script: bytes, tapleaf_ver: int = 0xC0) -> bytes:
+def tapleaf_hash(script: bytes, tapleaf_ver: int = 0xc0) -> bytes:
     """Hash function for tree leaves. An empty script is a valid leaf (BIP 341)."""
-    leaf = bytes([tapleaf_ver & 0xFE]) + serialize_varbytes(script)
+    leaf = bytes([tapleaf_ver & 0xfe]) + serialize_varbytes(script)
     return tagged_hash("TapLeaf", leaf)
 
 
@@ -144,7 +144,7 @@ def compute_control_block(path: int, tree: ScriptTree) -> bytes:
         sibling = tree[(path & 1) ^ 1]
         tree = tree[(path & 1)]
         # Hash the sibling at its real depth, so that the same depth limit applies
-        # as in compute_merkle_root(tree) for the whole tree.
+        # as in compute_merkle_root(tree, 0) for the whole tree.
         control_block = compute_merkle_root(sibling, depth) + control_block
         path >>= 1
 
@@ -363,17 +363,11 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
         # Error Case: Null/missing tree
         elif v["script_tree"] is None:
             if v["merkle_root"] is not None:
-                raise AssertionError(
-                    f"expected merkle_root None for null tree, got {v['merkle_root']}"
-                )
+                raise AssertionError(f"expected merkle_root None for null tree, got {v['merkle_root']}")
             if v["leaf_hashes"] is not None:
-                raise AssertionError(
-                    f"expected leaf_hashes None for null tree, got {v['leaf_hashes']}"
-                )
+                raise AssertionError(f"expected leaf_hashes None for null tree, got {v['leaf_hashes']}")
             if v["script_pubkey"] is not None:
-                raise AssertionError(
-                    f"expected script_pubkey None for null tree, got {v['script_pubkey']}"
-                )
+                raise AssertionError(f"expected script_pubkey None for null tree, got {v['script_pubkey']}")
             if not v["error"]:
                 raise AssertionError("expected an error message")
             print(f"Error: {v['error']}")
@@ -393,13 +387,12 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
             print("Leaf Hashes: [\n" + ",\n".join(derived_leaf_hashes) + "\n]")
 
             # test merkle root computation
-            derived_merkle_root = compute_merkle_root(v["script_tree"]).hex()
+            derived_merkle_root = compute_merkle_root(v["script_tree"], 0).hex()
             if derived_merkle_root != v["merkle_root"]:
                 raise AssertionError(
                     f"merkle root mismatch: "
                     f"derived={derived_merkle_root}, expected={v['merkle_root']}"
                 )
-
             print(f"Merkle Root: {derived_merkle_root}")
 
             # test scriptPubkey formation
