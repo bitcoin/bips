@@ -1,0 +1,403 @@
+<pre>
+  BIP: ?
+  Layer: Consensus (soft fork)
+  Title: Opcode-Free Hash Locks via Witness Version
+  Authors: Travis Dale Jones <sphinxqasi@gmail.com>
+  Status: Draft
+  Type: Specification
+  Assigned: ?
+  License: BSD-2-Clause
+  Discussion: 2026-12-19: https://groups.google.com/g/bitcoindev/c/4mX3bzvFmz4
+  Discussion: 2026-12-20: https://delvingbitcoin.org/t/bip-drafts-opcode-free-hash-locks-trifold-hash-based-signatures-running-on-a-live-fork/3863
+</pre>
+
+==Abstract==
+
+This unnumbered discussion draft proposes a native SegWit output that
+commits to a typed descriptor. PQH authorizes a spend with a Trifold
+hash-based signature. QHTLC adds separate claim and refund branches.
+PKH and HTLC describe the corresponding Schnorr options for comparison.
+The main review question is whether fixed authorization rules justify a
+witness version beyond the possibilities of BIP 360 with a future
+signature verifier.
+
+EXCAL is a separate experimental deployment. Its KNOT reveal is
+excluded from this Bitcoin proposal. Its transaction format,
+signatures, activation heights and spent-leaf registry do not define
+Bitcoin rules. The digest examples below define a candidate format for
+review. No version or activation parameters are assigned. No security
+proof, Bitcoin deployment or independent security audit is claimed.
+
+
+==Motivation==
+
+BIP 360 addresses long exposure of public keys by omitting the Taproot
+key path. Spending a script leaf may still reveal a key. This draft
+explores a transaction-bound spend that can use a signature scheme
+without a curve key, including when a contract needs separate claim and
+refund paths.
+
+Bitcoin Script already supports hash conditions and time locks. The new
+question is whether fixed formats for checking the descriptor, the
+signature and the branch would simplify implementation enough to
+justify the added consensus rules. Reviewers should compare these
+formats to script-based alternatives on the same transaction, recovery
+and validation assumptions.
+
+==Specification==
+
+===Terminology and conventions===
+
+* hash160(x) = RIPEMD160(SHA256(x)). SHA256 is as in FIPS 180-4.
+* All multi-byte integers in descriptors are big-endian unless
+  stated otherwise.
+* The descriptor includes its one-byte type. For PKH and PQH the
+  descriptor is the EXCAL 21-byte lock itself. For HTLC and QHTLC
+  prefix the EXCAL descriptor body with its type.
+
+===Witness program===
+
+A native output has the following scriptPubKey. The byte 0x20 is a
+direct push of 32 bytes.
+
+  OP_v 0x20 SHA256(descriptor)
+
+The witness version is unassigned and must be coordinated with other
+proposals, including BIP 360. The test fixture uses OP_16 for
+serialization only. Wallets MUST NOT allocate addresses or fund outputs
+using that placeholder. A deployed version would use Bech32m per BIP
+350. scriptSig MUST be empty. P2SH-wrapped programs are outside this
+proposal.
+
+The program does not explicitly expose the type or parameters. A known
+or predictable descriptor can still be recognized by computing its
+hash. Identical descriptors also produce identical programs.
+
+===Sighash===
+
+For the review profile, let H denote one SHA256 operation and D the
+exact descriptor including its type. Check H(D) against the program.
+Let i be the zero-based input index. Serialize integers below in
+little-endian order using their transaction widths, including the
+original four version bytes. Concatenate in transaction order. Omit
+vector counts from each of the five aggregate hashes. Encode each
+script as its shortest CompactSize byte length followed by the script
+bytes.
+
+<pre>
+prevouts      = H(concat(outpoint))              # wire txid, LE32(vout)
+amounts       = H(concat(LE64(spent_value)))    # satoshis
+scriptpubkeys = H(concat(encoded_spent_script))
+sequences     = H(concat(LE32(nSequence)))
+outputs       = H(concat(LE64(value) || encoded_output_script))
+
+common   = 0x01 || nVersion || LE32(nLockTime)
+           || prevouts || amounts || scriptpubkeys || sequences || outputs
+           || 0x02 || LE32(i)
+preimage = 0x00 || common || H(D) || path
+T        = H(ASCII("HashLockSighash"))
+m        = H(T || T || preimage)
+</pre>
+
+This is the field order of BIP 341 SigMsg(0x01, 1) with no annex. The
+spend_type byte is 0x02. The leading 0x00 is the epoch. The extension
+is the 32-byte program followed by one path byte. Use 0x00 for PKH or
+PQH, 0x01 for a claim and 0x02 for a refund. The witness shape selects
+the path. No separate path byte, annex or hash-type suffix is allowed
+in the witness. The common message is 174 bytes and the preimage is 208
+bytes. Include every input and output, even if another input uses a
+different script type. Missing spent-output data is an error.
+
+BIP 340 verification receives the 32 bytes m directly. Parse each
+compressed key as a valid 33-byte SEC public key with prefix 0x02 or
+0x03. Use its entire encoding in the descriptor or key hash, and its
+32-byte x coordinate in BIP 340 verification. Trifold receives m as its
+message and computes H(m) once internally for its bit selection. Do not
+pass H(m) to a Trifold routine that already hashes the message.
+
+The tag, epoch and extension are specific to this draft. These examples
+exercise serialization and message calculation only. No Taproot
+spending rule changes.
+
+===Lock types and descriptors===
+
+These descriptors include the type byte. EXCAL stores some descriptor
+bodies separately from that byte. Reject all other lengths. Validate
+both compressed keys in an HTLC before selecting a branch.
+
+====PKH (type 0x00)====
+
+Descriptor (21 bytes): 0x00 || hash160(compressed_pubkey), where
+compressed_pubkey is a 33-byte secp256k1 public key (0x02/0x03
+prefix).
+
+Witness stack: [signature, pubkey] where pubkey is the 33-byte
+compressed public key and signature is a 64-byte BIP-340 Schnorr
+signature over m. EXCAL uses ECDSA.
+
+Validation: hash160(pubkey) MUST equal the descriptor body;
+signature MUST verify under pubkey over the sighash. Uncompressed
+pubkeys MUST be rejected (new outputs have no legacy form to
+support).
+
+Note: PKH is functionally close to P2WPKH/P2TR key-path spends. It
+is included for family completeness and descriptor uniformity;
+whether it should be included in a Bitcoin deployment at all is an
+open question for mailing-list discussion (see "Open parameters").
+
+====PQH (type 0x02)====
+
+Descriptor (21 bytes): 0x02 || hash160(trifold_root), where
+trifold_root is the 32-byte root of a ternary Lamport one-time-
+signature tree ("Trifold").
+
+Trifold uses 256 pairs of secret elements and 512 public hashes per
+leaf. Each signature discloses one secret per pair. Follow the
+companion Trifold draft for bit order, leaf hashing, sibling order and
+tree verification. The review profile uses the unmodified hash inputs
+specified there and requires 1 <= h <= 10 even though the standalone
+codec accepts heights up to 15. Use the same limit for QHTLC.
+
+Witness stack: [trifold_witness] where trifold_witness is exactly:
+
+  root        32 bytes
+  height       1 byte    h, 1 <= h <= 10
+  index        3 bytes   big-endian leaf index, index < 3^h
+  ots_sig    256*32      revealed one-time secrets
+  ots_pub    512*32      leaf one-time public key (256 pairs)
+  path       2*h*32      sibling pairs, one pair per tree level
+
+Total length is 24612 + 64*h bytes (24,996 bytes at h=6, the
+EXCAL default; 25,252 bytes at h=10).
+
+Validation: hash160(root) MUST equal the descriptor body; the
+one-time signature MUST verify against ots_pub over the sighash;
+ots_pub MUST hash to the leaf node that authenticates through path
+to root at position index. All length and range checks above are
+consensus rules.
+
+The signer MUST reserve a leaf durably before releasing any signature
+material and MUST never return it to the pool. The Bitcoin proposal has
+no spent-leaf registry. Neither the confirmed chain nor a mempool can
+establish which signatures a signer has already issued. The state
+management and restore requirements of the companion Trifold draft
+apply across every device and carrier using the tree.
+
+====HTLC (type 0x03)====
+
+Descriptor (103 bytes): 0x03 || secret_hash (32) ||
+claim_pubkey (33, compressed) || refund_pubkey (33, compressed) ||
+timeout (4, big-endian block height).
+
+Witness stack, claim path: [descriptor, secret, signature] with
+secret 32 bytes and signature a 64-byte BIP-340 signature by
+claim_pubkey over the sighash; the path is distinguished by stack
+size (3 items). Refund path: [descriptor, signature] (2 items),
+signature by refund_pubkey.
+
+Validation: SHA256(descriptor) MUST equal the witness program.
+Claim: SHA256(secret) MUST equal secret_hash; signature MUST
+verify under claim_pubkey. Refund: the block height MUST be
+>= timeout; signature MUST verify under refund_pubkey. The
+timeout is a block height compared against the height of the
+block containing the spending transaction (not nLockTime, not
+median-time-past); this matches EXCAL and MUST be reviewed against
+BIP-68/113 conventions during discussion.
+
+Because the claim path additionally requires the claim key's
+signature over the sighash, revealing the secret in the mempool
+does not by itself enable redirection by third parties.
+
+====QHTLC (type 0x04)====
+
+Descriptor (101 bytes): 0x04 || secret_hash (32) ||
+claim_root (32) || refund_root (32) || timeout (4, big-endian
+block height). claim_root and refund_root are Trifold roots as in
+PQH.
+
+Witness stack, claim path: [descriptor, secret, trifold_witness]
+(trifold_witness as in PQH, root MUST equal claim_root). Refund
+path: [descriptor, trifold_witness] (root MUST equal
+refund_root), valid only at block height >= timeout.
+
+Validation: as HTLC, with Trifold verification in place of
+Schnorr, and additionally claim_root MUST NOT equal refund_root
+in both branches. Distinct roots alone do not establish distinct owners.
+
+====Excluded EXCAL lock====
+
+The EXCAL KNOT lock (0x06) reveals a bearer secret without binding
+authorization to the spending transaction. This draft assigns it no
+Bitcoin spending path. A bare reveal MUST NOT authorize a spend. Reject
+0x06 and all other undefined types in this version. The EXCAL test data
+retains historical KNOT cases for reproducibility.
+
+===General validation rules===
+
+After activation check the native program and its exact stack shape.
+The single-item stack selects PQH. Two items of 64 and 33 bytes select
+PKH. For HTLC and QHTLC the first element is the typed descriptor, of
+length 103 or 101 respectively. Validate the prescribed stack count and
+lengths before expensive work. Reject ambiguous or unmatched shapes,
+unknown types, out-of-range fields, trailing data and unrecognized
+encodings.
+
+For PKH reconstruct D as 0x00 || hash160(pubkey). For PQH reconstruct
+it as 0x02 || hash160(root). For HTLC and QHTLC use the complete first
+element as D. Check H(D), then verify every branch condition and the
+signature against the specified key or root. For a refund use the
+containing block height. The claim path remains available at and after
+timeout if all its conditions hold. Existing transaction validity rules
+continue to apply.
+
+===Weight and validation cost===
+
+BIP 141 limits a block to 4,000,000 weight units (WU). At tree height
+6, a 24,996-byte Trifold payload contributes 24,996 WU or 6,249 virtual
+bytes. Payloads alone fit 40 times per million WU, or 160 per full
+block. These are upper bounds without framing.
+
+A native PQH input adds one stack-count byte, three item-length bytes
+and 41 base bytes at four WU each. Its incremental cost is 25,164 WU or
+6,291 virtual bytes. Even before shared costs the block cannot contain
+more than 158 such inputs. QHTLC also carries its descriptor, and a
+claim carries a secret. Count all items and length prefixes.
+Transaction and block overhead, coinbase and other inputs consume
+additional weight. Independent validation benchmarks and worst-case
+resource accounting remain necessary.
+
+===Activation===
+
+No deployment is scheduled. Version, bit, start, timeout and threshold
+require separate coordination. If BIP 9 is used, upgraded nodes enforce
+the rules only in ACTIVE. LOCKED_IN is a preceding period without
+enforcement. Wallets MUST NOT fund such outputs before ACTIVE on the
+intended network. This includes the entire LOCKED_IN period. An old
+node cannot verify the new spending rules even after activation.
+
+==Rationale==
+
+Fixed formats give implementers a finite set of branches to test. A key
+design cost is the loss of general script composition. A single root
+cannot express a distinct claim key, refund key, preimage and timeout
+under the PQH rules alone. QHTLC supplies that policy. The Schnorr
+options help compare the formats, but whether they add sufficient value
+over existing mechanisms is open.
+
+==Backward Compatibility==
+
+The proposal would constrain a previously unused witness version by
+soft fork. Existing output types are unchanged. Only upgraded nodes
+would check these additional spending rules. Wallets must identify
+supported networks and activation state before offering or funding this
+type.
+
+==Reference Implementation==
+
+EXCAL is the author's small Python-based fork. In the published
+genesis_fork.py the default heights are PQH 25,212, HTLC 36,010, QHTLC
+40,040 and KNOT 44,520. PKH/OPEN uses 102 on mainnet and testnet and 0
+under the fork configuration. These are code settings. Historical
+deployment requires separate evidence from the running release and
+chain.
+
+EXCAL carries authorization in scriptSig and uses a legacy digest, a
+21-byte typed lock, ECDSA on its curve paths and a spent-pair registry.
+This Bitcoin proposal uses native witnesses, a tagged message, a SHA256
+program, BIP 340 on curve paths and wallet-enforced state. Its KNOT
+exclusion is intentional. The published Python examples omit full
+Bitcoin transaction validation. EXCAL operation at small scale cannot
+establish Bitcoin readiness.
+
+The reference implementation and test vectors are maintained at
+[https://github.com/Holedozer1229/excalibur-chain the EXCAL repository],
+with this draft, its companion and the machine-readable vectors in
+[https://github.com/Holedozer1229/excalibur-chain/tree/master/bip-drafts bip-drafts].
+As live-usage evidence only: the EXCAL chain exceeded 70,000 blocks as
+of 2026-12-28, and at block 70,033 a transaction swept 3,700 EXCAL
+from early anyone-spend OPEN-lock coinbases into 37 KNOT locks. That
+sweep used the EXCAL-only KNOT lock excluded above; it evidences
+hash-lock operation on that chain, not Bitcoin readiness. Testing is
+local to the author's implementation; there has been no independent
+audit.
+
+==Security Considerations==
+
+The hash-based paths rely on correct key generation, tree verification,
+message binding and one-time state discipline. No formal security level
+is established here. The 20-byte PQH root identifier remains a separate
+design choice even though the outer program is 32 bytes. A full-width
+root would change the descriptor. The Schnorr paths retain curve keys.
+Existing vulnerable outputs receive no protection from this proposal.
+
+Never treat an exposed preimage as sufficient authorization. Require
+the branch signature as well. Wallets should plan a safe recovery
+procedure before funding, including the case where the signing state is
+unavailable. A fresh root cannot by itself spend an old output. Reject
+invalid shapes and oversized witnesses before hashing. Cost
+measurements must include malformed inputs and worst-case blocks.
+
+==Alternatives Considered==
+
+BIP 360, Pay-to-Merkle-Root (P2MR), removes the Taproot key path and
+retains a script tree. It targets long exposure and leaves future
+signature support open. Compare a fixed PQH/QHTLC verifier against a
+future verifier in P2MR script leaves, and compare existing Script hash
+conditions and time locks, including BIP 199. Any claim of a size or
+cost advantage needs equivalent transaction examples. Migration policy,
+including the separate discussion in BIP 361, lies outside this draft.
+
+==Test Vectors==
+
+The EXCAL transactions in test-vectors.json were generated on
+2026-12-19. Revision 2026-12-22 corrects the KNOT pre-activation
+fixture to 44,519. Running verify_vectors.py reproduces the 16 expected
+results against the published EXCAL validator. The boundary check uses
+identical bytes at 44,519 (reject) and 44,520 (accept). This replays
+one implementation.
+
+The separate bitcoin-sighash.json fixture covers all six paths of this
+review profile with a common four-input unsigned transaction, the spent
+outputs in input order, the five component hashes, the descriptor
+program, the 208-byte preimage and m. Trifold cases include H(m). The
+file contains no funded transaction or live Bitcoin witness. Full
+Bitcoin spending vectors remain future work. Never fund any test
+output.
+
+Summary (lock = EXCAL 21-byte lock; witness length in bytes):
+
+  pkh-valid                  accept  lock 00fc7250... wit 98
+  pkh-bad-signature          reject  bad PKH signature
+  pqh-valid                  accept  lock 02d402ef... wit 24740
+  pqh-corrupted-witness      reject  bad PQH signature
+  pqh-spent-leaf-replay      reject  spent leaf already used
+  htlc-claim-valid           accept  lock 03ef250d... wit 233
+  htlc-refund-valid          accept  lock 03ef250d... wit 201
+  htlc-refund-early          reject  refund before timeout
+  htlc-claim-wrong-secret    reject  secret mismatch
+  qhtlc-claim-valid          accept  lock 04eac6ee... wit 24873
+  qhtlc-refund-valid         accept  lock 04eac6ee... wit 24841
+  qhtlc-refund-early         reject  refund before timeout
+  qhtlc-same-root-rejected   reject  claim/refund roots must differ
+  knot-valid                 accept  lock 067d076e... wit 56
+  knot-wrong-t-star-lsb      reject  KNOT point mismatch
+  knot-pre-activation        reject  non-standard (pre-activation)
+
+==Open parameters==
+
+* Compare PQH and QHTLC with P2MR and assess the need for PKH and HTLC.
+* Review the candidate tag, encoding, branch identifier, root width, height limit and refund timing before freezing the format.
+* Evaluate operational recovery and the wallet-only leaf reservation model.
+* Supply full spending vectors, a second implementation and validation measurements.
+* Coordinate any witness version and deployment separately.
+
+==References==
+
+* [https://bips.dev/3/ BIP 3], [https://bips.dev/9/ BIP 9], [https://bips.dev/141/ BIP 141], [https://bips.dev/144/ BIP 144] and [https://bips.dev/199/ BIP 199].
+* [https://bips.dev/340/ BIP 340], [https://bips.dev/341/ BIP 341], [https://bips.dev/350/ BIP 350], [https://bips.dev/360/ BIP 360] and [https://bips.dev/361/ BIP 361].
+* [https://github.com/Holedozer1229/excalibur-chain/tree/master/bip-drafts Companion draft, review code and test vectors]
+* [https://github.com/Holedozer1229/excalibur-chain/blob/15401c3a2d61c038ad7fe6afeb58de14bf35d5d2/genesis_fork.py EXCAL network parameter snapshot]
+
+==Copyright==
+
+This document is licensed under the BSD 2-Clause license.
