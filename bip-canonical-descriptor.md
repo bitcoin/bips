@@ -201,8 +201,9 @@ The two children of a branch in a `tr()` script tree are likewise unordered:
 [BIP 341](bip-0341.mediawiki) sorts a pair of child hashes before hashing them, so exchanging the
 children of any branch leaves the merkle root, the output script and every control block unchanged.
 The children of each branch MUST therefore be written in ascending order under the comparison rule,
-applied to each branch in turn. Only the children of a branch may be exchanged: moving a script to a
-different depth in the tree changes the merkle root, and MUST NOT be done.
+applied to each branch in turn. Only the children of a branch may be exchanged: any other
+rearrangement, such as moving a script to a different branch, even at the same depth, or to a
+different depth, changes the merkle root, and MUST NOT be done.
 
 The key/value pairs of an annotation expression, as defined in [BIP 393](bip-0393.mediawiki), are
 also unordered: that document states that their order is not significant for interpretation. The
@@ -280,10 +281,9 @@ such as a watch-only export that must carry one private key but not the key it w
 Such an exporter derives the extended private key it intends to include, and SHOULD write it as the
 key at the last hardened derivation step in its path from the master key, in the same manner as an
 extended public key, with any unhardened steps written after it, unless it uses an encoded form as
-described below. A watch-only
-[BIP 392](bip-0392.mediawiki) `sp()` descriptor, for example, carries the scan private key but
-neither the spend private key nor the master key from which both are derived, and, where it cannot
-use the encoded form described below, is exported as
+described below. A watch-only [BIP 392](bip-0392.mediawiki) `sp()` descriptor, for example, carries
+the scan private key but neither the spend private key nor the master key from which both are
+derived, and, where it cannot use the encoded form described below, is exported as
 `sp([fingerprint/352h/0h/0h/1h]xprv.../0,[fingerprint/352h/0h/0h/0h]xpub.../0)`.
 
 A [BIP 392](bip-0392.mediawiki) `sp()` descriptor whose keys can be written as a single `spscan` or
@@ -296,14 +296,17 @@ master private key that writes a `spspend` encoded key includes less private key
 holds, as described above, so the recommendation to write an extended private key as held does not
 apply.
 
-Where a wallet's receiving and change output scripts are described by two descriptors that differ
-only in a single derivation step within one or more of their key expressions, they SHOULD be
-exported as one multipath descriptor as defined by [BIP 389](bip-0389.mediawiki), with a tuple in
-place of each such step, so that one canonical string describes the whole wallet. When they are so
-exported, the first element of each tuple MUST be the step of the receiving descriptor and the
-second the step of the change descriptor, following the convention of that document. A wallet using
-`0` for receiving and `1` for change is therefore written `<0;1>`, never `<1;0>`: the elements of a
-tuple are positional, so the two would be different descriptors with different canonical forms. The
+Where a wallet's receiving and change output scripts are described by two descriptors whose
+canonical forms differ only in a single derivation step within one or more of their key expressions,
+they SHOULD be exported as one multipath descriptor as defined by [BIP 389](bip-0389.mediawiki),
+with a tuple in place of each such step, so that one canonical string describes the whole wallet.
+When they are so exported, the first element of each tuple MUST be the step of the receiving
+descriptor and the second the step of the change descriptor, following the convention of that
+document. A wallet using `0` for receiving and `1` for change is therefore written `<0;1>`, never
+`<1;0>`: the elements of a tuple are positional, so the two would be different descriptors with
+different canonical forms. A multipath descriptor has one annotation expression for all of its
+branches, so the recommendation does not apply where the annotation pairs of the two descriptors
+differ. Whether differing values can be reconciled is outside the scope of this document. The
 recommendation to export one multipath descriptor applies where the resulting multipath descriptor
 has a canonical form; where it does not, because of a hardened step within or after the tuple, each
 branch is exported as its own canonical descriptor. Where the consumer is known not to support
@@ -459,7 +462,9 @@ or guess, the correct order of keys". The same reasoning applies to the written 
 where the wallet is one thing, which is precisely the comparison problem this document addresses.
 Retaining the [BIP 389](bip-0389.mediawiki) form keeps one wallet to one canonical string. The
 exception is a multipath descriptor that the second precondition excludes because of a hardened step
-within or after the tuple: such a wallet is written as one canonical descriptor per branch.
+within or after the tuple: such a wallet is written as one canonical descriptor per branch. Nor does
+one multipath descriptor describe a wallet whose receiving and change descriptors carry different
+annotations, since it has one annotation expression for all of its branches.
 
 **Is this a claim that a descriptor has one true form?** No. This document defines one form for one
 purpose — comparing and backing up — and leaves every other use of descriptors untouched. In
@@ -906,7 +911,11 @@ Where both `l:` and `u:` apply, `l:` is written:
 wsh(or_d(pk(03a34b99f22c790c4e36b2b3c2c35a36db06226e41c692fc82b8b56ac1c540c5bd),or_i(0,0)))
 ```
 
-Canonical form:
+```
+wsh(or_d(pk(03a34b99f22c790c4e36b2b3c2c35a36db06226e41c692fc82b8b56ac1c540c5bd),u:0))
+```
+
+Canonical form of both:
 
 ```
 wsh(or_d(pk(03a34b99f22c790c4e36b2b3c2c35a36db06226e41c692fc82b8b56ac1c540c5bd),l:0))#uuktqzxq
@@ -950,6 +959,38 @@ Canonical form:
 
 ```
 wpkh([deadbeef/84h/0h/0h]xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL/0/*)?bh=800000&gl=30&zz=18446744073709551616#umttufwk
+```
+
+### Combining descriptors into a multipath descriptor
+
+These vectors illustrate the recommendation under Exporting. The following receiving and change
+descriptors have annotation pairs that differ only in their order, so their canonical forms differ
+only in the derivation step:
+
+```
+wpkh([deadbeef/84h/0h/0h]xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL/0/*)?gl=30&zz=7
+```
+
+```
+wpkh([deadbeef/84h/0h/0h]xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL/1/*)?zz=7&gl=30
+```
+
+They are exported as one multipath descriptor:
+
+```
+wpkh([deadbeef/84h/0h/0h]xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL/<0;1>/*)?gl=30&zz=7#6y3rz7e7
+```
+
+The following receiving and change descriptors, each already in canonical form, differ in the value
+of `zz`. A multipath descriptor would carry only one of the two values, so the recommendation does
+not apply to them:
+
+```
+wpkh([deadbeef/84h/0h/0h]xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL/0/*)?gl=30&zz=7#mgge0gzk
+```
+
+```
+wpkh([deadbeef/84h/0h/0h]xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL/1/*)?gl=30&zz=9#ec6up9r7
 ```
 
 ### Bech32 address in `addr()`
