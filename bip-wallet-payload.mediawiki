@@ -123,26 +123,59 @@ Where integer keys are used for the on-the-wire format, string keys are used for
 
 === Root Map ===
 
-The root map contains the wallet’s master secret material from which all accounts and descriptors are derived. It may include the BIP-39 mnemonic, optional passphrase, raw entropy, or the derived BIP-39 seed. The root map is optional and a wallet '''MUST NOT''' contain more than one.
+The root map contains the wallet’s master secret material from which all accounts and descriptors are derived. It is optional and a wallet '''MUST NOT''' contain more than one root map.
+
+When present, the root map '''MUST''' contain exactly one of the following root types:
 
 {| class="wikitable"
-! Integer Key !! String Key !! Type !! Description !! Required
+! Integer Key !! Field !! Type !! Description !! Required
 |-
-| 10 || mnemonic || [tstr] || BIP-39 mnemonic sentence. || No
+| 1 || bip39-root || Map || BIP-39 mnemonic root. || See Notes
 |-
-| 11 || passphrase || tstr || BIP-39 passphrase. || No
+| 2 || seed-root || bstr || 512-bit derived seed. || See Notes
 |-
-| 12 || seed || bstr || 512-bit binary seed as per BIP-39. || No
+| 3 || entropy-root || bstr || Raw entropy before mnemonic encoding. || See Notes
 |-
-| 13 || entropy || bstr || Raw bits before encoding. || No
+| 4 || electrum-root || Map || Electrum root. || See Notes
+|-
+| 5 || extended-private-key-root || tstr || Serialised master extended private key. || See Notes
+|}
+
+==== BIP-39 Mnemonic Root ====
+
+When the root map contains key <code>1</code>, its value '''MUST''' be a map with the following fields:
+
+{| class="wikitable"
+! Integer Key !! Field !! Type !! Description !! Required
+|-
+| 1 || bip39-mnemonic || [tstr] || BIP-39 mnemonic sentence. || Yes
+|-
+| 2 || bip39-passphrase || tstr || Optional BIP-39 passphrase. || No
+|}
+
+==== Electrum Root ====
+
+When the root map contains key <code>4</code>, its value '''MUST''' be a map with the following fields:
+
+{| class="wikitable"
+! Integer Key !! Field !! Type !! Description !! Required
+|-
+| 1 || electrum-mnemonic || [tstr] || Electrum mnemonic sentence. || Yes
+|-
+| 2 || electrum-seed-version || tstr || Electrum seed version prefix. || Yes
+|-
+| 3 || electrum-seed-extension || tstr || Optional Electrum seed extension. || No
 |}
 
 '''Notes'''
 
-* A root map '''MAY''' contain one of the following mutually exclusive options:
-** A BIP-39 <code>mnemonic</code> (with optional <code>passphrase</code>)
-** 512-bit <code>seed</code>
-** Raw <code>entropy</code>.
+* The root map '''MUST''' contain exactly one of the five root types identified by outer integer keys <code>1</code> through <code>5</code>. These root types are mutually exclusive. A root map '''MUST NOT''' contain more than one of these keys.	
+* A BIP-39 mnemonic root '''MUST''' contain a mnemonic and '''MAY''' contain a passphrase.
+* An Electrum root '''MUST''' contain a mnemonic and seed version and '''MAY''' contain a seed extension.
+* A seed root contains the 512-bit derived seed directly.
+* An entropy root contains the raw entropy directly.
+* An extended private key root contains the serialised extended private key directly.
+* Electrum mnemonics '''MUST NOT''' be interpreted using BIP-39 seed derivation.
 
 === Account Map ===
 
@@ -372,7 +405,6 @@ wallet-payload-map = {
     ? 20: [+ transaction],  ; transactions
     ? 30: [+ utxo],         ; utxos
     ? 40: [+ psbt],         ; PSBTs
-    ; * 41..99 => any,      ; reserved extension range
     ? 100: wallet-metadata  ; wallet metadata
 }
 
@@ -394,7 +426,7 @@ role-type    = 0 / 1          ; 0=receive,1=change
 txid-type = bstr .size 32
 txraw-type = bstr .size (2..4000000)
 
-psbt-type = bstr .size (6..4000000)
+psbt-type = bstr .size (6..10000000)
 
 p2pkh-address-type =
     ((tstr .size (25..34)) .and (tstr .regexp "1[1-9A-HJ-NP-Za-km-z]{24,33}")) /
@@ -417,7 +449,7 @@ address-type = p2pkh-address-type /
                segwit-address-type /
                taproot-address-type
 
-; BIP-39 mnemonic
+; Mnemonic
 mnemonic-type = [12*12 tstr] /
                 [15*15 tstr] /
                 [18*18 tstr] /
@@ -436,6 +468,17 @@ passphrase-type = tstr
 ; 512-bit binary seed as per BIP-39
 seed-type = bstr .size 64
 
+; Electrum root types
+electrum-seed-version =
+    (tstr .size (2..3)) .and
+    (tstr .regexp "^(01|100|101|102)$")
+electrum-seed-extension = tstr
+
+; Extended private key
+extended-private-key-type =
+    (tstr .size (111..112)) .and
+    (tstr .regexp "^(xprv|tprv|yprv|uprv|zprv|vprv)[1-9A-HJ-NP-Za-km-z]+$")
+
 ; Bitcoin output descriptor (with optional BIP-380 checksum)
 descriptor-type =
     (tstr .size (5..4096)) .and
@@ -445,25 +488,30 @@ descriptor-type =
 checksum-type = (tstr .size 8) .and (tstr .regexp "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}")
 
 ; ==========================
-; Wallet roots (mnemonic / seed / entropy)
+; Wallet roots
 ; ==========================
 
-mnemonic-root = {
-    10: mnemonic-type,
-    ? 11: passphrase-type ; optional passphrase
+bip39-mnemonic-root = {
+    1: mnemonic-type,             ; BIP-39 mnemonic
+    ? 2: passphrase-type          ; BIP-39 passphrase
 }
 
-; 512-bit seed
-seed-root = {
-    12: seed-type
+electrum-root = {
+    1: mnemonic-type,             ; Electrum mnemonic
+    2: electrum-seed-version,     ; Electrum seed version
+    ? 3: electrum-seed-extension  ; Electrum passphrase
 }
 
-; Raw entropy
-entropy-root = {
-    13: entropy-type
+root = {
+    (
+        1: bip39-mnemonic-root             ; BIP-39 mnemonic
+        // 2: seed-type                    ; derived seed
+        // 3: entropy-type                 ; entropy
+        // 4: electrum-root                ; Electrum mnemonic
+        // 5: extended-private-key-type    ; master extended private key
+		; * 6..99 => any                   ; reserved extension range
+    )
 }
-
-root = mnemonic-root / seed-root / entropy-root
 
 ; ==========================
 ; Accounts
@@ -853,7 +901,7 @@ These vectors show the '''unencrypted Wallet Payload''' in CBOR diagnostic notat
 
 ==== dCBOR Hex Representation ====
 
-<pre>d9208da40001010003a20a98186563616e6f656574726173686761756374696f6e64666c61676664656261746564646f6f726469646c6566756e6c6f636b656e6f626c65657761676f6e6468696e74646e6f73656673797374656d6773687566666c65676162616e646f6e656d6172636866746f6d61746f6570697a7a6165737461746563627573686d6174657269616c646265616e6464696365667374616972730b677361746f7368690a82a301000a81a201788d77706b68285b34373439663061322f3434272f30272f31275d78707276397a38705235574347746b5a72697a677443554445586a313551624e594a76645857596d657461656838597570325a355a5450613171444766756e756a59706333745244754e6968343568767076546f6d4853366e5758454c35556458514d524231397a3851566a3251522f302f2a29026866616b61743277781864a1186468436865636b696e67a301010a81a201788b7472285b34373439663061322f3434272f30272f32275d78707276397a38705235574347746b5a75584570464168524b69346b536544574b44324b595162694551643756507a456b6533346f5544624a656a685a6d476b584647614855566f5842747668655a534369786239794e766e7a594c52464261683842513232785a3232664666744b2f302f2a2902686d663261366a70301864a118646f546170726f6f7420536176696e6773</pre>
+<pre>d9208da40001010003a101a20198186563616e6f656574726173686761756374696f6e64666c61676664656261746564646f6f726469646c6566756e6c6f636b656e6f626c65657761676f6e6468696e74646e6f73656673797374656d6773687566666c65676162616e646f6e656d6172636866746f6d61746f6570697a7a6165737461746563627573686d6174657269616c646265616e64646963656673746169727302677361746f7368690a82a301000a81a201788d77706b68285b34373439663061322f3434272f30272f31275d78707276397a38705235574347746b5a72697a677443554445586a313551624e594a76645857596d657461656838597570325a355a5450613171444766756e756a59706333745244754e6968343568767076546f6d4853366e5758454c35556458514d524231397a3851566a3251522f302f2a29026866616b61743277781864a1186468436865636b696e67a301010a81a201788b7472285b34373439663061322f3434272f30272f32275d78707276397a38705235574347746b5a75584570464168524b69346b536544574b44324b595162694551643756507a456b6533346f5544624a656a685a6d476b584647614855566f5842747668655a534369786239794e766e7a594c52464261683842513232785a3232664666744b2f302f2a2902686d663261366a70301864a118646f546170726f6f7420536176696e6773</pre>
 
 === Test Vector 4: Mixed Wallet with Imported Key ===
 
@@ -901,7 +949,7 @@ These vectors show the '''unencrypted Wallet Payload''' in CBOR diagnostic notat
 
 ==== dCBOR Hex Representation ====
 
-<pre>d9208da50001010003a10a8c676372756d626c6565726164696f666f7269656e74686672657175656e74666265636f6d65686469736f72646572656261736963676e6574776f726b676469736d69737366706572736f6e6675706461746565656c6465720a81a301000a81a20178e177736828736f727465646d756c746928322c5b34373439663061322f3434272f30272f31272f30275d78707562364578384b3274335a484b33666d46555842425077656878486157376245444b775a6776456d695a554654444d6b39593871334c753565585a3269706f7767354858713534374671386f79704c36716d5a4d73364b444e54726e775351546763616377717951776a346b772f302f2a2c3033656466303335663833656638366362313365336232343433383532616334386533323735303532613664353665326137666434306438343636616663623539342929026866636864686639721864a118646c536861726564205661756c741482a30158207a2c156f62ce568058eb3913ed305c02957d7866e89809058ca856827c5784560258de020000000001017a2c156f62ce568058eb3913ed305c02957d7866e89809058ca856827c5784560000000000ffffffff028f5d0000000000001600147ed79847b9e696ecae385f0e13e46ae04f4ee2c40000000000000000156a5d1214011400ff7f818cec82d08bc0a88281d21502483045022100fa875440c25a3d8f3937859d7b10113a9d55c49b04876e9dc4550f7cd77a1eab0220662d55cf01aeef45dd230268ec8af99ec7db94b4e804c5a5d2bb4e9a2ce407e10121020f0ea103b622de90cbcbaf5d794571a648207bcbf35dacf2140a5b5c8fb7c6a1000000001864a11864781854657374207472616e73616374696f6e2031206c6162656ca30158203af14980a05a9f5fd05860cbbced0be5b7fc6cc10d7057925276d13a04c81c130258de020000000001013af14980a05a9f5fd05860cbbced0be5b7fc6cc10d7057925276d13a04c81c130000000000ffffffff021f600000000000001600147ed79847b9e696ecae385f0e13e46ae04f4ee2c40000000000000000156a5d1214011400ff7f818cec82d08bc0a88281d21502483045022100a4c02b05113579286944c77ecd7d2e97040571c8f9a5eae3a9ecc27b6b7c564b02200e02126a0785b095a1aa2cc5e09f6dcf5831b2670d7b1bf8c0540ebf1bf5ab810121020f0ea103b622de90cbcbaf5d794571a648207bcbf35dacf2140a5b5c8fb7c6a1000000001864a11864781854657374207472616e73616374696f6e2032206c6162656c</pre>
+<pre>d9208da50001010003a101a1018c676372756d626c6565726164696f666f7269656e74686672657175656e74666265636f6d65686469736f72646572656261736963676e6574776f726b676469736d69737366706572736f6e6675706461746565656c6465720a81a301000a81a20178e177736828736f727465646d756c746928322c5b34373439663061322f3434272f30272f31272f30275d78707562364578384b3274335a484b33666d46555842425077656878486157376245444b775a6776456d695a554654444d6b39593871334c753565585a3269706f7767354858713534374671386f79704c36716d5a4d73364b444e54726e775351546763616377717951776a346b772f302f2a2c3033656466303335663833656638366362313365336232343433383532616334386533323735303532613664353665326137666434306438343636616663623539342929026866636864686639721864a118646c536861726564205661756c741482a30158207a2c156f62ce568058eb3913ed305c02957d7866e89809058ca856827c5784560258de020000000001017a2c156f62ce568058eb3913ed305c02957d7866e89809058ca856827c5784560000000000ffffffff028f5d0000000000001600147ed79847b9e696ecae385f0e13e46ae04f4ee2c40000000000000000156a5d1214011400ff7f818cec82d08bc0a88281d21502483045022100fa875440c25a3d8f3937859d7b10113a9d55c49b04876e9dc4550f7cd77a1eab0220662d55cf01aeef45dd230268ec8af99ec7db94b4e804c5a5d2bb4e9a2ce407e10121020f0ea103b622de90cbcbaf5d794571a648207bcbf35dacf2140a5b5c8fb7c6a1000000001864a11864781854657374207472616e73616374696f6e2031206c6162656ca30158203af14980a05a9f5fd05860cbbced0be5b7fc6cc10d7057925276d13a04c81c130258de020000000001013af14980a05a9f5fd05860cbbced0be5b7fc6cc10d7057925276d13a04c81c130000000000ffffffff021f600000000000001600147ed79847b9e696ecae385f0e13e46ae04f4ee2c40000000000000000156a5d1214011400ff7f818cec82d08bc0a88281d21502483045022100a4c02b05113579286944c77ecd7d2e97040571c8f9a5eae3a9ecc27b6b7c564b02200e02126a0785b095a1aa2cc5e09f6dcf5831b2670d7b1bf8c0540ebf1bf5ab810121020f0ea103b622de90cbcbaf5d794571a648207bcbf35dacf2140a5b5c8fb7c6a1000000001864a11864781854657374207472616e73616374696f6e2032206c6162656c</pre>
 
 === Reference Implementation ===
 
@@ -945,7 +993,6 @@ wallet-payload-map = {
     ? 20: [+ transaction],  ; transactions
     ? 30: [+ utxo],         ; utxos
     ? 40: [+ psbt],         ; PSBTs
-    ; * 41..99 => any,      ; reserved extension range
     ? 100: wallet-metadata  ; wallet metadata
 }
 
@@ -967,7 +1014,7 @@ role-type    = 0 / 1          ; 0=receive,1=change
 txid-type = bstr .size 32
 txraw-type = bstr .size (2..4000000)
 
-psbt-type = bstr .size (6..4000000)
+psbt-type = bstr .size (6..10000000)
 
 p2pkh-address-type =
     ((tstr .size (25..34)) .and (tstr .regexp "1[1-9A-HJ-NP-Za-km-z]{24,33}")) /
@@ -990,7 +1037,7 @@ address-type = p2pkh-address-type /
                segwit-address-type /
                taproot-address-type
 
-; BIP-39 mnemonic
+; Mnemonic
 mnemonic-type = [12*12 tstr] /
                 [15*15 tstr] /
                 [18*18 tstr] /
@@ -1009,6 +1056,17 @@ passphrase-type = tstr
 ; 512-bit binary seed as per BIP-39
 seed-type = bstr .size 64
 
+; Electrum root types
+electrum-seed-version =
+    (tstr .size (2..3)) .and
+    (tstr .regexp "^(01|100|101|102)$")
+electrum-seed-extension = tstr
+
+; Extended private key
+extended-private-key-type =
+    (tstr .size (111..112)) .and
+    (tstr .regexp "^(xprv|tprv|yprv|uprv|zprv|vprv)[1-9A-HJ-NP-Za-km-z]+$")
+
 ; Bitcoin output descriptor (with optional BIP-380 checksum)
 descriptor-type =
     (tstr .size (5..4096)) .and
@@ -1018,25 +1076,30 @@ descriptor-type =
 checksum-type = (tstr .size 8) .and (tstr .regexp "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}")
 
 ; ==========================
-; Wallet roots (mnemonic / seed / entropy)
+; Wallet roots
 ; ==========================
 
-mnemonic-root = {
-    10: mnemonic-type,
-    ? 11: passphrase-type ; optional passphrase
+bip39-mnemonic-root = {
+    1: mnemonic-type,             ; BIP-39 mnemonic
+    ? 2: passphrase-type          ; BIP-39 passphrase
 }
 
-; 512-bit seed
-seed-root = {
-    12: seed-type
+electrum-root = {
+    1: mnemonic-type,             ; Electrum mnemonic
+    2: electrum-seed-version,     ; Electrum seed version
+    ? 3: electrum-seed-extension  ; Electrum passphrase
 }
 
-; Raw entropy
-entropy-root = {
-    13: entropy-type
+root = {
+    (
+        1: bip39-mnemonic-root             ; BIP-39 mnemonic
+        // 2: seed-type                    ; derived seed
+        // 3: entropy-type                 ; entropy
+        // 4: electrum-root                ; Electrum mnemonic
+        // 5: extended-private-key-type    ; master extended private key
+		; * 6..99 => any                   ; reserved extension range
+    )
 }
-
-root = mnemonic-root / seed-root / entropy-root
 
 ; ==========================
 ; Accounts
@@ -1351,12 +1414,14 @@ def main() -> None:
         0: 1,
         1: 0,
         3: {
-            10: [
-                "canoe", "trash", "auction", "flag", "debate", "door", "idle", "unlock",
-                "noble", "wagon", "hint", "nose", "system", "shuffle", "abandon", "march",
-                "tomato", "pizza", "state", "bus", "material", "bean", "dice", "stairs",
-            ],
-            11: "satoshi",
+            1: {
+                1: [
+                    "canoe", "trash", "auction", "flag", "debate", "door", "idle", "unlock",
+                    "noble", "wagon", "hint", "nose", "system", "shuffle", "abandon", "march",
+                    "tomato", "pizza", "state", "bus", "material", "bean", "dice", "stairs",
+                ],
+                2: "satoshi",
+            },
         },
         10: [
             {
@@ -1386,10 +1451,12 @@ def main() -> None:
         0: 1,
         1: 0,
         3: {
-            10: [
-                "crumble", "radio", "orient", "frequent", "become", "disorder",
-                "basic", "network", "dismiss", "person", "update", "elder",
-            ],
+            1: {
+                1: [
+                    "crumble", "radio", "orient", "frequent", "become", "disorder",
+                    "basic", "network", "dismiss", "person", "update", "elder",
+                ],
+            }
         },
         10: [
             {
