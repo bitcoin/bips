@@ -141,6 +141,15 @@ When present, the root map '''MUST''' contain exactly one of the following root 
 | 5 || extended-private-key-root || tstr || Serialised master extended private key. || See Notes
 |}
 
+'''Notes'''
+
+* The root map '''MUST''' contain exactly one of the five root types identified by outer integer keys <code>1</code> through <code>5</code>. These root types are mutually exclusive. A root map '''MUST NOT''' contain more than one of these keys.	
+* A BIP-39 mnemonic root '''MUST''' contain a mnemonic and '''MAY''' contain a passphrase.
+* An Electrum root '''MUST''' contain a mnemonic and seed version and '''MAY''' contain a seed extension.
+* A seed root contains the 512-bit derived seed directly.
+* An entropy root contains the raw entropy directly.
+* An extended private key root contains the serialised extended private key directly.
+
 ==== BIP-39 Mnemonic Root ====
 
 When the root map contains key <code>1</code>, its value '''MUST''' be a map with the following fields:
@@ -152,6 +161,12 @@ When the root map contains key <code>1</code>, its value '''MUST''' be a map wit
 |-
 | 2 || bip39-passphrase || tstr || Optional BIP-39 passphrase. || No
 |}
+
+'''Notes'''
+
+* BIP-39 mnemonic and passphrase strings '''MUST''' be preserved as supplied in the payload.
+* When deriving a BIP-39 seed, implementations '''MUST''' apply the NFKD normalisation required by BIP-39 to both the mnemonic and passphrase, as specified in BIP-39.
+* Unicode normalisation for BIP-39 seed derivation '''MUST NOT''' modify the strings stored in the Wallet Payload.
 
 ==== Electrum Root ====
 
@@ -169,12 +184,9 @@ When the root map contains key <code>4</code>, its value '''MUST''' be a map wit
 
 '''Notes'''
 
-* The root map '''MUST''' contain exactly one of the five root types identified by outer integer keys <code>1</code> through <code>5</code>. These root types are mutually exclusive. A root map '''MUST NOT''' contain more than one of these keys.	
-* A BIP-39 mnemonic root '''MUST''' contain a mnemonic and '''MAY''' contain a passphrase.
-* An Electrum root '''MUST''' contain a mnemonic and seed version and '''MAY''' contain a seed extension.
-* A seed root contains the 512-bit derived seed directly.
-* An entropy root contains the raw entropy directly.
-* An extended private key root contains the serialised extended private key directly.
+* Electrum mnemonic and seed extension strings '''MUST''' be preserved as supplied in the payload.
+* When deriving an Electrum seed, implementations '''MUST''' follow the Unicode normalisation and processing requirements of the applicable Electrum seed derivation specification.
+* Normalisation performed during Electrum seed derivation '''MUST NOT''' modify the strings stored in the Wallet Payload.
 * Electrum mnemonics '''MUST NOT''' be interpreted using BIP-39 seed derivation.
 
 === Account Map ===
@@ -742,9 +754,11 @@ address-metadata = {
 
 === Deterministic/Canonical CBOR ===
 
-* Implementations '''MUST''' use the canonical deterministic encoding specified in RFC 8949 §4.2.1 (shortest integer encoding, sorted map keys by byte-wise representation, no indefinite-length items).
+* Implementations '''MUST''' use the core deterministic encoding requirements specified in RFC 8949 §4.2.1, including shortest integer and length encodings, deterministic map key ordering and definite-length encoding.
 * Implementations '''MUST''' reject duplicate map keys (any range).
-* Text strings '''MUST''' be UTF-8 NFC, no indefinite-length items anywhere.
+* Text strings '''MUST''' contain valid UTF-8.
+* Implementations '''MUST NOT''' apply implicit Unicode normalisation when encoding, decoding or preserving text strings.
+* Where an underlying standard specifies Unicode normalisation for interpreting a particular field, implementations '''MUST''' apply that standard's normalisation requirements when processing that field.
 * Floats '''MUST NOT''' be used and '''MUST''' be rejected.
 * CBOR Tag (registered with IANA) '''MUST''' prefix the payload in tagged form.
 
@@ -753,7 +767,9 @@ address-metadata = {
 An implementation that parses a wallet payload '''SHOULD''' perform the following checks, in the order listed and '''MAY''' reject the payload if any check fails.
 
 === General rules ===
-# CBOR indefinite length strings and arrays '''MUST NOT''' be used.
+# CBOR indefinite-length items of any type '''MUST NOT''' be used.
+# All CBOR text strings '''MUST''' contain valid UTF-8.
+# Implementations '''MUST NOT''' apply implicit Unicode normalisation to text strings during payload parsing or serialisation.
 # CBOR floats '''MUST NOT''' be used.
 # All 32-byte hashes (<code>txid</code>, <code>genesis_hash</code>) '''MUST''' be stored as raw bytes in the internal serialisation order used in blocks and transactions
 # On-the-wire maps '''MUST''' use integer keys.
