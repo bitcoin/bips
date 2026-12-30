@@ -417,6 +417,7 @@ wallet-payload-map = {
     ? 20: [+ transaction],  ; transactions
     ? 30: [+ utxo],         ; utxos
     ? 40: [+ psbt],         ; PSBTs
+    ? 50: [+ key],          ; keystore
     ? 100: wallet-metadata  ; wallet metadata
 }
 
@@ -486,11 +487,6 @@ electrum-seed-version =
     (tstr .regexp "^(01|100|101|102)$")
 electrum-seed-extension = tstr
 
-; Extended private key
-extended-private-key-type =
-    (tstr .size (111..112)) .and
-    (tstr .regexp "^(xprv|tprv|yprv|uprv|zprv|vprv)[1-9A-HJ-NP-Za-km-z]+$")
-
 ; Bitcoin output descriptor (basic structural validation)
 descriptor-type =
     (tstr .size (5..4096)) .and
@@ -498,6 +494,40 @@ descriptor-type =
 
 ; 8-character checksum string using Bech32 charset
 checksum-type = (tstr .size 8) .and (tstr .regexp "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}")
+
+; ==========================
+; Key Types
+; ==========================
+
+; Extended private key
+extended-private-key-type =
+    (tstr .size (111..112)) .and
+    (tstr .regexp "^(xprv|tprv|yprv|Yprv|uprv|Uprv|zprv|Zprv|vprv|Vprv)[1-9A-HJ-NP-Za-km-z]+$")
+
+; Extended public key
+extended-public-key-type =
+    (tstr .size (111..112)) .and
+    (tstr .regexp "^(xpub|tpub|ypub|Ypub|upub|Upub|zpub|Zpub|vpub|Vpub)[1-9A-HJ-NP-Za-km-z]+$")
+
+; WIF private key
+wif-private-key-type =
+    (tstr .size (51..52)) .and
+    (tstr .regexp "^[5KL9c][1-9A-HJ-NP-Za-km-z]+$")
+
+; Raw private key
+raw-private-key-type = {
+    1: bstr .size 32,       ; Private key
+    2: bool                 ; Compressed public key
+}
+
+; Compressed public key
+compressed-public-key-type = bstr .size 33
+
+; Uncompressed public key
+uncompressed-public-key-type = bstr .size 65
+
+; X-only public key
+x-only-public-key-type = bstr .size 32
 
 ; ==========================
 ; Wallet roots
@@ -521,7 +551,7 @@ root = {
         // 3: entropy-type                 ; entropy
         // 4: electrum-root                ; Electrum mnemonic
         // 5: extended-private-key-type    ; master extended private key
-		; * 6..99 => any                   ; reserved extension range
+        ; * 6..99 => any                   ; reserved extension range
     )
 }
 
@@ -616,6 +646,57 @@ address = {
 }
 
 ; ==========================
+; Keys
+; ==========================
+
+key = {
+    (
+        (
+            1: 0,                          ; Extended private key
+            2: extended-private-key-type
+        ) //
+        (
+            1: 1,                          ; Extended public key
+            2: extended-public-key-type
+        ) //
+        (
+            1: 2,                          ; WIF private key
+            2: wif-private-key-type
+        ) //
+        (
+            1: 3,                          ; Raw private key
+            2: raw-private-key-type
+        ) //
+        (
+            1: 4,                          ; Compressed public key
+            2: compressed-public-key-type
+        ) //
+        (
+            1: 5,                          ; Uncompressed public key
+            2: uncompressed-public-key-type
+        ) //
+        (
+            1: 6,                          ; X-only public key
+            2: x-only-public-key-type
+        )
+    ),
+    ? 3: key-origin,
+    ? 100: key-metadata
+}
+
+; ==========================
+; Key Origin
+; ==========================
+
+key-origin = {
+    1: fingerprint-type,      ; fingerprint
+    2: derivation-path-type   ; derivation path
+}
+
+fingerprint-type = bstr .size 4
+derivation-path-type = [* uint32]
+
+; ==========================
 ; Common metadata
 ; ==========================
 
@@ -636,12 +717,12 @@ common-metadata = (
 
 wallet-metadata = {
     common-metadata,
-    ? 200: bstr .size 4,   ; master key fingerprint
-    ? 201: uint32,         ; default birth_height for rescan
-    ? 202: tstr,           ; purpose (e.g., "BIP84")
-    ? 203: tstr,           ; network
-    ? 204: tstr,           ; software version at backup
-    ; * 205..299 => any,   ; reserved extension range
+    ? 200: fingerprint-type,   ; master key fingerprint
+    ? 201: uint32,             ; default birth_height for rescan
+    ? 202: tstr,               ; purpose (e.g., "BIP84")
+    ? 203: tstr,               ; network
+    ? 204: tstr,               ; software version at backup
+    ; * 205..299 => any,       ; reserved extension range
 }
 
 ; ==========================
@@ -738,6 +819,15 @@ address-metadata = {
     ? 202: bool,           ; is_used
     ? 203: uint32,         ; use_count
     ; * 204..299 => any,   ; reserved extension range
+}
+
+; ==========================
+; Key metadata
+; ==========================
+
+key-metadata = {
+    common-metadata,
+    ; * 200..299 => any,
 }
 </pre>
 
@@ -1009,6 +1099,7 @@ wallet-payload-map = {
     ? 20: [+ transaction],  ; transactions
     ? 30: [+ utxo],         ; utxos
     ? 40: [+ psbt],         ; PSBTs
+    ? 50: [+ key],          ; keystore
     ? 100: wallet-metadata  ; wallet metadata
 }
 
@@ -1078,11 +1169,6 @@ electrum-seed-version =
     (tstr .regexp "^(01|100|101|102)$")
 electrum-seed-extension = tstr
 
-; Extended private key
-extended-private-key-type =
-    (tstr .size (111..112)) .and
-    (tstr .regexp "^(xprv|tprv|yprv|uprv|zprv|vprv)[1-9A-HJ-NP-Za-km-z]+$")
-
 ; Bitcoin output descriptor (basic structural validation)
 descriptor-type =
     (tstr .size (5..4096)) .and
@@ -1090,6 +1176,40 @@ descriptor-type =
 
 ; 8-character checksum string using Bech32 charset
 checksum-type = (tstr .size 8) .and (tstr .regexp "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}")
+
+; ==========================
+; Key Types
+; ==========================
+
+; Extended private key
+extended-private-key-type =
+    (tstr .size (111..112)) .and
+    (tstr .regexp "^(xprv|tprv|yprv|Yprv|uprv|Uprv|zprv|Zprv|vprv|Vprv)[1-9A-HJ-NP-Za-km-z]+$")
+
+; Extended public key
+extended-public-key-type =
+    (tstr .size (111..112)) .and
+    (tstr .regexp "^(xpub|tpub|ypub|Ypub|upub|Upub|zpub|Zpub|vpub|Vpub)[1-9A-HJ-NP-Za-km-z]+$")
+
+; WIF private key
+wif-private-key-type =
+    (tstr .size (51..52)) .and
+    (tstr .regexp "^[5KL9c][1-9A-HJ-NP-Za-km-z]+$")
+
+; Raw private key
+raw-private-key-type = {
+    1: bstr .size 32,       ; Private key
+    2: bool                 ; Compressed public key
+}
+
+; Compressed public key
+compressed-public-key-type = bstr .size 33
+
+; Uncompressed public key
+uncompressed-public-key-type = bstr .size 65
+
+; X-only public key
+x-only-public-key-type = bstr .size 32
 
 ; ==========================
 ; Wallet roots
@@ -1208,6 +1328,57 @@ address = {
 }
 
 ; ==========================
+; Keys
+; ==========================
+
+key = {
+    (
+        (
+            1: 0,                          ; Extended private key
+            2: extended-private-key-type
+        ) //
+        (
+            1: 1,                          ; Extended public key
+            2: extended-public-key-type
+        ) //
+        (
+            1: 2,                          ; WIF private key
+            2: wif-private-key-type
+        ) //
+        (
+            1: 3,                          ; Raw private key
+            2: raw-private-key-type
+        ) //
+        (
+            1: 4,                          ; Compressed public key
+            2: compressed-public-key-type
+        ) //
+        (
+            1: 5,                          ; Uncompressed public key
+            2: uncompressed-public-key-type
+        ) //
+        (
+            1: 6,                          ; X-only public key
+            2: x-only-public-key-type
+        )
+    ),
+    ? 3: key-origin,
+    ? 100: key-metadata
+}
+
+; ==========================
+; Key Origin
+; ==========================
+
+key-origin = {
+    1: fingerprint-type,      ; fingerprint
+    2: derivation-path-type   ; derivation path
+}
+
+fingerprint-type = bstr .size 4
+derivation-path-type = [* uint32]
+
+; ==========================
 ; Common metadata
 ; ==========================
 
@@ -1228,12 +1399,12 @@ common-metadata = (
 
 wallet-metadata = {
     common-metadata,
-    ? 200: bstr .size 4,   ; master key fingerprint
-    ? 201: uint32,         ; default birth_height for rescan
-    ? 202: tstr,           ; purpose (e.g., "BIP84")
-    ? 203: tstr,           ; network
-    ? 204: tstr,           ; software version at backup
-    ; * 205..299 => any,   ; reserved extension range
+    ? 200: fingerprint-type,   ; master key fingerprint
+    ? 201: uint32,             ; default birth_height for rescan
+    ? 202: tstr,               ; purpose (e.g., "BIP84")
+    ? 203: tstr,               ; network
+    ? 204: tstr,               ; software version at backup
+    ; * 205..299 => any,       ; reserved extension range
 }
 
 ; ==========================
@@ -1330,6 +1501,15 @@ address-metadata = {
     ? 202: bool,           ; is_used
     ? 203: uint32,         ; use_count
     ; * 204..299 => any,   ; reserved extension range
+}
+
+; ==========================
+; Key metadata
+; ==========================
+
+key-metadata = {
+    common-metadata,
+    ; * 200..299 => any,
 }
 """
 
