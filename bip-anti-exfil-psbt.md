@@ -204,6 +204,10 @@ The removal step departs from the BIP 174 Signer role, and applies only to these
 
 `bip-anti-exfil-psbt/bip-anti-exfil-psbt.json` gives, for each spend form and PSBT version, both requests, both responses and the host's result, plus each signer and host refusal and each difference a host must accept. Exchanges named `p2tr-key-root` use the optional key path of an output with a script tree. Each vector file's `specification_revision` names the revision that last changed it: the PSBT file 0.17, the seed file 0.16. Revision 0.18 changes no vector.
 
+## Acknowledgements
+
+FractalEncrypt proposed the rule that nonce commitments must differ. Sjors Provoost implemented these fields for Bitcoin Core, HWI and several device firmwares, and proposed several changes to this text.
+
 ## Copyright
 
 This document is licensed under the MIT license. Its test vectors are available under CC0-1.0 or MIT, at your option.
