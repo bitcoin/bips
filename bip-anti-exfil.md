@@ -229,7 +229,7 @@ A host cannot see which derivation a device uses, so it cannot enforce either. T
 
 ## Reference implementation
 
-Protocol arithmetic is in `bip-anti-exfil/anti_exfil.py`. It is for reading and test generation, uses variable-time arithmetic and MUST NOT be used with real funds. C changes against the pinned libraries, a patch series for Jade, and the rest of the evidence are in the [anti-exfil repository](https://github.com/AvilaLabs/anti-exfil/tree/31d3711a40067d6d8d2d6129fa54dda36bce93a1).
+Protocol arithmetic is in `bip-anti-exfil/anti_exfil.py`. It is for reading and test generation, uses variable-time arithmetic and MUST NOT be used with real funds. C changes against the pinned libraries, a patch series for Jade, and the rest of the evidence are in the [anti-exfil repository](https://github.com/AvilaLabs/anti-exfil/tree/a038288ae6a6408d74ae7483c3917affb8f153be).
 
 ## Test vectors
 
@@ -237,7 +237,7 @@ Protocol arithmetic is in `bip-anti-exfil/anti_exfil.py`. It is for reading and 
 
 ## Security considerations
 
-**What is proved.** The [security argument](https://github.com/AvilaLabs/anti-exfil/blob/31d3711a40067d6d8d2d6129fa54dda36bce93a1/spec/security-argument.md) gives a game-based reduction in the random oracle model for one honestly generated key used only through this protocol, against a malicious host: a forgery on an unapproved message yields a forgery against plain BIP340 or ECDSA, with a loss factor of `q_s + 1` plus small statistical terms. No cryptographer has reviewed it and it has no whole-proof machine check, so it is a candidate and not an established result.
+**What is proved.** The [security argument](https://github.com/AvilaLabs/anti-exfil/blob/a038288ae6a6408d74ae7483c3917affb8f153be/spec/security-argument.md) gives a game-based reduction in the random oracle model for one honestly generated key used only through this protocol, against a malicious host: a forgery on an unapproved message yields a forgery against plain BIP340 or ECDSA, with a loss factor of `q_s + 1` plus small statistical terms. No cryptographer has reviewed it and it has no whole-proof machine check, so it is a candidate and not an established result.
 
 **What is not proved.** The proof does not cover goal 2, the concrete SHA-256 function, use of the same key with ordinary signing, either scheme under one key, the alternative ECDSA derivation, or related keys such as a Taproot output key and its known-offset internal key or non-hardened BIP32 children. The reduction assumes plain ECDSA is unforgeable. The security argument has a candidate extension to related keys, which assumes unforgeability under related keys, for BIP340 and ECDSA, and that assumption is unproved.
 
@@ -250,6 +250,8 @@ Protocol arithmetic is in `bip-anti-exfil/anti_exfil.py`. It is for reading and 
 ## Acknowledgements
 
 The protocol follows the sign-to-contract variant of Scheme 6 in Pieter Wuille's 2020 overview of anti-covert-channel signing, which credits earlier work by Stepan Snigirev and Andrew Poelstra among others. Prior art includes True2F's firewalled ECDSA. Marko Bencun and Jonas Nick wrote the library implementation in pull request 1140.
+
+Sjors Provoost implemented the BIP340 protocol for Bitcoin Core, HWI and several device firmwares, and proposed several changes to this text. FractalEncrypt checked an independent ECDSA host against the test vectors.
 
 ## References
 
