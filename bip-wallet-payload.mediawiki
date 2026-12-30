@@ -92,7 +92,9 @@ Where integer keys are used for the on-the-wire format, string keys are used for
 |-
 | 40 || psbts || [+ map] || An array of PSBT maps. || No
 |-
-| 41..99 || - || any || A reserved extension range. || No
+| 50 || keys || [+ map] || A keystore containing an array of key maps. || No
+|-
+| 51..99 || - || any || A reserved extension range. || No
 |-
 | 100 || wallet-metadata || map || Wallet-global metadata, including a mapping for BIP329 labels. Its complete structure is defined in the '''Metadata Map''' section and CDDL schema below. || No
 |}
@@ -362,6 +364,86 @@ The PSBT Map stores Partially Signed Bitcoin Transactions (PSBTs) associated wit
 | 100 || psbt-metadata || map || Optional metadata associated with the PSBT. Its complete structure is defined in the '''Metadata Map''' section and CDDL schema below. || No
 |}
 
+== Keystore Map ==
+
+The keystore stores individual cryptographic keys associated with the wallet. It provides a means of preserving keys independently of the wallet's root secret material and descriptor definitions. This allows implementations to retain keys that may not be directly derivable from an included wallet root.
+
+The keystore is OPTIONAL and MAY contain an array of key maps. Each key map represents a single cryptographic key and identifies its type using an integer discriminator. Both private and public key types are supported.
+
+The structure of a key map is defined below:
+
+{| class="wikitable"
+! Integer Key !! String Key !! Type !! Description !! Required
+|-
+| 1 || key_type || uint || Identifies the type of key. See the '''Key Type Enum''' table below. || Yes
+|-
+| 2 || key_data || varies || The key material, with its representation determined by the key type. || Yes
+|-
+| 3 || key_origin || map || Optional key-origin information, including the master fingerprint and derivation path. || No
+|-
+| 100 || key-metadata || map || Key-specific metadata, including common metadata fields. Its complete structure is defined in the '''Metadata Map''' section and CDDL schema below. || No
+|}
+
+=== Key Type Enum ===
+
+The key type is identified by an integer value in the <code>key_type</code> field. The corresponding <code>key_data</code> field MUST use the representation specified for that key type.
+
+{| class="wikitable"
+! Integer Value !! String Name !! Description
+|-
+| 0 || extended-private-key || Serialised extended private key (e.g. xprv, tprv).
+|-
+| 1 || extended-public-key || Serialised extended public key (e.g. xpub, tpub).
+|-
+| 2 || wif-private-key || Wallet Import Format (WIF) encoded private key.
+|-
+| 3 || raw-private-key || Raw 32-byte private key and its associated public key compression flag.
+|-
+| 4 || compressed-public-key || Compressed public key.
+|-
+| 5 || uncompressed-public-key || Uncompressed public key.
+|-
+| 6 || x-only-public-key || X-only public key.
+|}
+
+=== Raw Private Key ===
+
+When the <code>key_type</code> is <code>3</code>, the <code>key_data</code> field MUST be a map containing the following fields:
+
+{| class="wikitable"
+! Integer Key !! String Key !! Type !! Description !! Required
+|-
+| 1 || private_key || bstr (32 bytes) || The raw private key. || Yes
+|-
+| 2 || compressed || bool || Indicates whether the corresponding public key uses compressed encoding. || Yes
+|}
+
+=== Key Origin ===
+
+The optional <code>key_origin</code> map provides information about the origin of a key, following the key-origin conventions used by output script descriptors.
+
+{| class="wikitable"
+! Integer Key !! String Key !! Type !! Description !! Required
+|-
+| 1 || fingerprint || bstr (4 bytes) || The master key fingerprint identifying the key's origin. || Yes
+|-
+| 2 || derivation_path || [+ uint32] || The BIP32 derivation path from the master key to the key. || Yes
+|}
+
+The derivation path is represented as an array of unsigned 32-bit integers, with each element representing a BIP32 child index. Hardened derivation is represented using the standard BIP32 hardened child index convention.
+
+'''Notes'''
+
+* The keystore is OPTIONAL and implementations MAY omit it when no individual keys need to be preserved independently of the wallet's root material or descriptors.
+* A keystore entry MUST contain exactly one key type and its corresponding key data.
+* The key type and key data MUST be consistent with the representations defined in the Key Type Enum.
+* Extended private keys and WIF private keys MUST be preserved in their serialised textual representation.
+* Raw private keys MUST be represented as 32-byte binary values. The associated compression flag MUST be preserved.
+* Public keys MUST be stored in their corresponding binary representation, preserving their specified encoding.
+* Key-origin information is OPTIONAL. When present, it MUST contain both a master fingerprint and a derivation path.
+* Key metadata MAY be used to associate labels and other descriptive information with individual keys.
+* As the keystore may contain private key material, the Wallet Payload MUST be encrypted before storage or transmission, in accordance with the requirements of this specification.
+
 === Metadata Map ===
 
 The metadata maps share a common set of fields, defined in the table below, and may also contain fields specific to the type of wallet element they describe. These specialised fields are defined separately for each metadata map in the CDDL schema below. The schema provides the complete definitions of the <code>wallet-metadata</code>, <code>account-metadata</code>, <code>descriptor-metadata</code>, <code>transaction-metadata</code>, <code>utxo-metadata</code> and <code>address-metadata</code> maps, including their common fields, specialised fields and reserved extension ranges.
@@ -388,7 +470,7 @@ The metadata maps share a common set of fields, defined in the table below, and 
 
 '''Notes'''
 
-* See [[#wallet-payload-cddl|Wallet Payload CDDL]] for more information on how the common metadata map is extended by each wallet, account, descriptor, transaction, UTXO and address element.
+* See [[#wallet-payload-cddl|Wallet Payload CDDL]] for more information on how the common metadata map is extended by each wallet, account, descriptor, transaction, UTXO, address, PSBT and key element.
 
 === CBOR Tag Assignment ===
 
