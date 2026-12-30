@@ -31,6 +31,10 @@ MAX_COMPACT_SIZE = 2**64 - 1
 # may sit deeper than 128 branches, or its control block is consensus-invalid.
 CONTROL_MAX_NODE_COUNT = 128
 
+# Tapleaf hash of the empty script under leaf version 0xC0. A leaf with this hash
+# can be spent by anyone who knows its Merkle path (see Security in the BIP).
+EMPTY_LEAF_HASH = bytes.fromhex("83d956a5b36109f8f667aa9b366e8479942e32396455b5f43b6df917768e4d45")
+
 # Sentinel distinguishing an omitted expected key from an explicit JSON null.
 _MISSING = object()
 
@@ -460,9 +464,15 @@ def run_single_test(v: Dict[str, Any], test_num: int) -> bool:
         return False
 
 
+def has_empty_leaf_script(tree: ScriptTree) -> bool:
+    """True if the tree contains an empty tapscript (0xC0) leaf, which anyone can spend."""
+    return EMPTY_LEAF_HASH in collect_leaf_hashes(tree)
+
+
 # Fixed counts, so a dropped case fails instead of printing a smaller total.
 NEGATIVE_STRUCTURE_TEST_COUNT = 36
 EMPTY_EXPECTATION_TEST_COUNT = 7
+EMPTY_LEAF_TEST_COUNT = 7
 
 
 def negative_structure_tests() -> None:
@@ -606,6 +616,53 @@ def empty_expectation_tests(base: Dict[str, Any]) -> None:
     print(f"{passed}/{EMPTY_EXPECTATION_TEST_COUNT} empty and null expectation tests passed.")
 
 
+def empty_leaf_tests() -> None:
+    """A tree that contains an empty leaf script is valid and must be constructible,
+    and must be detectable so that callers can refuse or warn."""
+    print("\nRunning empty leaf script tests...")
+    passed = 0
+    leaf_a = {"leafVersion": 0xC0, "script": "51"}
+    leaf_b = {"leafVersion": 0xC0, "script": "52"}
+    empty = {"leafVersion": 0xC0, "script": ""}
+
+    # Its tapleaf hash is a fixed value, and both control blocks of a two-leaf
+    # tree commit to the Merkle root.
+    if tapleaf_hash(b"", 0xC0) != EMPTY_LEAF_HASH:
+        raise SystemExit("FAILED: wrong tapleaf hash for the empty script")
+    passed += 1
+    tree: ScriptTree = [leaf_a, empty]
+    root = compute_merkle_root(tree)
+    cb = compute_control_block(0, tree)  # spends leaf_a: its sibling is the empty leaf
+    if len(cb) != 33 or cb[0] != 0xC1 or cb[1:33] != EMPTY_LEAF_HASH:
+        raise SystemExit("FAILED: wrong control block next to an empty leaf script")
+    passed += 1
+    if tapbranch_hash(tapleaf_hash(bytes.fromhex("51"), 0xC0), cb[1:33]) != root:
+        raise SystemExit("FAILED: sibling of an empty leaf script not constructible")
+    passed += 1
+    cb = compute_control_block(1, tree)  # spends the empty leaf
+    if len(cb) != 33 or cb[0] != 0xC1:
+        raise SystemExit("FAILED: wrong control block for an empty leaf script")
+    passed += 1
+    if tapbranch_hash(EMPTY_LEAF_HASH, cb[1:33]) != root:
+        raise SystemExit("FAILED: empty leaf script not constructible")
+    passed += 1
+
+    # Such a tree must be detectable. The same script under another leaf version
+    # is a different leaf and is not flagged.
+    if not has_empty_leaf_script(tree) or not has_empty_leaf_script(empty):
+        raise SystemExit("FAILED: empty leaf script not detected")
+    passed += 1
+    if has_empty_leaf_script([leaf_a, leaf_b]) or has_empty_leaf_script({"leafVersion": 0xFA, "script": ""}):
+        raise SystemExit("FAILED: empty leaf script detected where there is none")
+    passed += 1
+
+    if passed != EMPTY_LEAF_TEST_COUNT:
+        raise SystemExit(
+            f"FAILED: {passed} empty leaf script tests ran, expected {EMPTY_LEAF_TEST_COUNT}"
+        )
+    print(f"{passed}/{EMPTY_LEAF_TEST_COUNT} empty leaf script tests passed.")
+
+
 def BIP360_tests() -> None:
     """Run all BIP-360 Test Vectors."""
     print("\nRunning BIP-0360 Pay-to-Merkle-Root (P2MR) Tests...")
@@ -629,6 +686,7 @@ def BIP360_tests() -> None:
     if sample_vector is None:
         raise SystemExit("FAILED: sample vector 'p2mr_two_leaf_same_version' not found")
     empty_expectation_tests(sample_vector)
+    empty_leaf_tests()
     if failed:
         raise SystemExit(f"BIP-360 test vectors failed: {failed}")
 
