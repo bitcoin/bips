@@ -223,7 +223,7 @@ def device_sign(sk, m, rho):
     r = _b32(W[0])
     e = int.from_bytes(_tagged_hash("BIP0340/challenge", r + pk + m), "big") % _N
     sig = r + _b32((k + e * d) % _N)
-    if not _schnorr_verify(pk, m, sig):
+    if not host_verify(pk, m, rho, R0_bytes, sig):
         raise ValueError("internal BIP340 verification failed")
     return sig
 
