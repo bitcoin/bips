@@ -8,7 +8,7 @@
   Assigned: ?
   License: MIT
   Discussion: 2026-11-05: https://groups.google.com/d/msgid/bitcoindev/CAOuFX60em-d%3DJW%2BFmQe6G6mP58Gs6kpwuRwVLC5nwT8oO9HsXg%40mail.gmail.com
-  Version: 0.21.0
+  Version: 0.22.0
   Requires: 340
 ```
 
@@ -53,7 +53,7 @@ The BIP340 protocol and the ECDSA protocol below are independent of each other. 
 - `ser33(P)` is one byte, `0x02` if `y(P)` is even and `0x03` if odd, followed by `bytes32(x(P))`.
 - `parse33(b)` is the inverse of `ser33`. It fails unless `b` is 33 bytes, its first byte is `0x02` or `0x03`, the remaining bytes as an integer are below `p`, and that integer is the x coordinate of a curve point.
 
-**Fail** means the party stops the attempt and outputs no commitment or signature. How a failure is reported, including which one when several apply, is left to implementations. Values have fixed lengths: `rho`, `hc` and `sk` are 32 bytes, `R0_bytes` is 33 and `sig` is 64. `pk` and `m` are given per scheme. A party fails on any other length.
+**Fail** means the party rejects the request or response it is handling and outputs no commitment or signature from it. What a failure means for the host's attempt, including whether it may retry, is under Attempts and failures. How a failure is reported, including which one when several apply, is left to implementations. Values have fixed lengths: `rho`, `hc` and `sk` are 32 bytes, `R0_bytes` is 33 and `sig` is 64. `pk` and `m` are given per scheme. A party fails on any other length.
 
 ### The message
 
@@ -161,7 +161,7 @@ The link between host and device MUST keep `rho` from third parties. A third par
 
 ### User approval
 
-The device MUST obtain the user's approval before every run of step 4. Approval MUST cover everything the signature commits to, including a non-default sighash type and, for a Taproot script path, the leaf being satisfied. Step 2 releases no signature and needs no approval. Approval given around step 2 MUST NOT be relied on for step 4, because a stateless device cannot tell that the two steps concern the same message.
+The device MUST obtain the user's approval before every run of step 4. One approval can cover all the signatures in one request. A retry is a new request and needs a new approval. Approval MUST cover everything the signature commits to, including a non-default sighash type and, for a Taproot script path, the leaf being satisfied. Step 2 releases no signature and needs no approval. Approval given around step 2 MUST NOT be relied on for step 4, because a stateless device cannot tell that the two steps concern the same message.
 
 ### Attempts and failures
 
@@ -170,22 +170,24 @@ A device that refuses selectively leaks through its refusals: accepting 1 attemp
 An **attempt** is one run of the protocol with one set of `rho` values. The host MUST durably record the attempt as open for that device before sending `hc`, so that a crash cannot hide a failure. A host that cannot write the record does not start the attempt. A request the host refuses before making that record is not an attempt. An attempt ends in one of three ways:
 
 - **Completed:** every requested signature passed step 5.
-- **Abandoned:** before `rho` was sent, the user stopped or changed the request for a reason independent of the device, with no response outstanding and no failure recorded. A decline that is not counted, under the rule below, also ends this way.
+- **Abandoned:** before `rho` was sent, the user stopped or changed the request, with no response outstanding and no failure recorded. An unrelated decline, defined below, also ends this way if no failure was recorded in the attempt.
 - **Failed:** anything else that ends it.
 
-A **failure event** during an attempt is a timeout, a device error or refusal, a cancellation on either side while a response is outstanding, a malformed or missing response, a changed `R0_bytes`, a failed host check, a message the host did not request, or a host restart. A message the host did not request is a failure event but does not end the attempt. Outside any attempt the host discards it. The host does not try to separate transport faults from refusals, because a device can present one as the other. A timeout on a step that waits for the user SHOULD leave time to read the device and decide, because each one counts as a failure.
+A **failure event** during an attempt is a timeout, a device error or refusal, a cancellation on either side while a response is outstanding, a malformed or missing response, a changed `R0_bytes`, a failed host check, a message the host did not request, or a host restart. The one exception is an unrelated decline, defined below. A message the host did not request is a failure event but does not end the attempt, and the host discards it without using anything in it. Outside any attempt the host only discards it. The host does not try to separate transport faults from refusals, because a device can present one as the other. A timeout on a step that waits for the user SHOULD leave time to read the device and decide, because each one is a failure event.
 
 The host keeps a durable failure count per device. A device is identified by the keys or fingerprint in the host's own wallet data, never by an identifier the device reports. The host MUST add one, durably and in one atomic write with the attempt's state, at the first failure event in an attempt, and at most once per attempt, so that a crash can neither lose the count nor add it twice. A later success on that attempt does not undo it. An attempt that ends as failed with no failure event yet counted is counted as it ends. At startup, an attempt still recorded as open counts as failed. A host that cannot read its records for a device MUST treat that device as having a count of at least one. A host with no records at all cannot tell a new device from deleted records, and treats the device as new. The count resets only by an explicit user action that states what is being cleared.
 
-Within an attempt, the host MAY retry a bounded number of times. Three retries for each of steps 2 and 4 is a reasonable default. It MAY repeat step 2 with the same `(m, hc)`, and MUST end the attempt as failed if `R0_bytes` differs from any value received for that attempt, whatever its form, including one in a response it rejected, because a second value is a second choice of nonce. A response the host cannot parse holds no value to compare, and nothing from it is used. After a failure event past step 2, it SHOULD repeat steps 3 and 4 with the same `rho` rather than start a new attempt, because a new attempt gives the device a fresh choice. This covers every failure event past step 2 other than a changed `R0_bytes`, including a response that failed a check. It MAY do so after a repeated step 2 returns an unchanged `R0_bytes`. When retries run out, the attempt has failed.
+Within an attempt, the host MAY retry a bounded number of times. Three retries for each of steps 2 and 4 is a reasonable default. It MAY repeat step 2 with the same `(m, hc)`, and MUST end the attempt as failed if `R0_bytes` differs from any value received in that attempt for the same message and key, whatever its form, including one in a response it rejected, because a second value is a second choice of nonce. A response the host cannot parse holds no value to compare, and nothing from it is used. If a request in step 3 gets no valid signature, because of a timeout, a device error or refusal, or a response that is malformed, incomplete or fails a check, the host SHOULD repeat steps 3 and 4 with the same `rho` rather than start a new attempt, because a new attempt gives the device a fresh choice. It MAY first repeat step 2, and then goes on only if `R0_bytes` is unchanged. It does not retry after a changed `R0_bytes`, an unrelated decline, a cancellation at the host or a restart. Each of these ends the attempt. When retries run out, the attempt has failed.
 
-If the failure count has risen since the user last acknowledged a warning, the host MUST warn the user before starting another attempt with that device. The warning says that the attempt failed and that repeated failures can mean a malicious device. Changing the message, coins or fee, reconnecting and restarting do not clear this requirement.
+If the failure count has risen since the user last acknowledged a warning, the host MUST warn the user before starting another attempt with that device. The warning says that a failure was recorded and that repeated failures can mean a malicious device. Changing the message, coins or fee, reconnecting and restarting do not clear this requirement.
 
 An acknowledgement covers exactly one new attempt and is used up in the same durable write that records it, so it does not survive into another attempt after a restart. A reset clears any pending warning.
 
-Until an attempt completes, a new attempt after a failure SHOULD carry the same core transaction unless the user chooses to change it, and a host MUST NOT change the fee or coins on its own because of a failure, since a published change tells an observer a failure happened. The host MUST NOT start a new attempt silently in response to a failure.
+Until an attempt completes, a new attempt after a failure SHOULD carry the same transaction unless the user chooses to change it, and a host MUST NOT change the fee or coins on its own because of a failure, since a published change tells an observer a failure happened. The host MUST NOT start a new attempt silently in response to a failure.
 
-After a refusal at step 4, a host MAY ask the user whether they declined on the device, and need not count a decline the user confirms was unrelated to what the device showed, since a device cannot produce that answer. A decline because the device showed something unexpected counts, because a device can induce it. The host MUST refuse further attempts with a device once its count reaches a limit, until the user resets the count. The limit SHOULD be no more than 16. A host that knows several wallets use one device, such as passphrase wallets on one seed, SHOULD keep one count for them. Leakage adds across resets and across hosts, so a reset restarts this host's limit but not what has already leaked, and the reset prompt SHOULD say so. These rules make leakage visible and slow it down. They do not prevent it.
+After a refusal at step 4 and before counting it, a host MAY ask the user whether they declined on the device, and whether the reason was unrelated to what the device showed. If the user confirms both, the refusal is an **unrelated decline**. It is not a failure event, since a device cannot produce that answer, and it ends the attempt: as abandoned, or as failed if a failure was already recorded in the attempt. Any other refusal counts, including a decline because the device showed something unexpected, because a device can induce it. The attempt stays recorded as open while the host asks, so a restart before the user answers counts as a failure.
+
+The host MUST refuse further attempts with a device once its count reaches a limit, until the user resets the count. The limit SHOULD be no more than 16. A host that knows several wallets use one device, such as passphrase wallets on one seed, SHOULD keep one count for them. Leakage adds across resets and across hosts, so a reset restarts this host's limit but not what has already leaked, and the reset prompt SHOULD say so. These rules make leakage visible and slow it down. They do not prevent it.
 
 ### Key separation
 
@@ -213,7 +215,7 @@ An implementation MUST NOT expose the nonce functions in this document through a
 
 **Why low-s is required at the host.** ECDSA accepts both `(r, s)` and `(r, n - s)`, so allowing both gives a device one free bit per signature.
 
-**Why failures count even when a retry succeeds.** A device can present a refusal as a disconnect. Counting by event costs an occasional warning after a real connection fault, and the warning says only that repeated failures can mean a malicious device.
+**Why failures count even when a retry succeeds.** A device can present a refusal as a disconnect. Counting them costs an occasional warning after a real connection fault, and the warning says only that repeated failures can mean a malicious device.
 
 **Why not deterministic signatures alone.** BIP 461 standardizes deterministic ECDSA so that two signers loaded with the same key can be compared. It detects deviation only on messages signed by both, and it covers ECDSA only. A signature made under this document includes host randomness, so it differs from a BIP 461 signature on the same message by design.
 
@@ -221,7 +223,7 @@ An implementation MUST NOT expose the nonce functions in this document through a
 
 ## Backward compatibility
 
-This document adds a protocol and changes nothing for existing signers. A device that does not implement it fails or returns no commitment. The host MUST NOT fall back to ordinary signing without a separate user decision that discloses the loss of protection. A host SHOULD record that a device has completed an attempt. If a device so recorded later reports that it does not implement the protocol, the host MUST count a failure event for it and MUST warn the user, before any ordinary signing, that a device which used the protocol before now refuses it.
+This document adds a protocol and changes nothing for existing signers. A device that does not implement it fails or returns no commitment. The host MUST NOT fall back to ordinary signing without a separate user decision that discloses the loss of protection. A host SHOULD record that a device has completed an attempt. If a device so recorded later reports that it does not implement the protocol, the host MUST count a failure for it, once for the attempt if one is open and otherwise by adding one to its count, and MUST warn the user, before any ordinary signing, that a device which used the protocol before now refuses it.
 
 The messages have the same layout as the commitment form in bitcoin-core/secp256k1 pull request 1140 and in secp256k1-zkp as used by Blockstream Jade. For ECDSA, secp256k1-zkp's derivation is the alternative derivation of the ECDSA protocol, and its output matches that derivation's test vectors. Pull request 1140's BIP340 derivation differs from this document's, so its nonce and signature bytes differ from the test vectors. A host running the step 5 checks accepts the signatures of both.
 
@@ -229,15 +231,15 @@ A host cannot see which derivation a device uses, so it cannot enforce either. T
 
 ## Reference implementation
 
-Protocol arithmetic is in `bip-anti-exfil/anti_exfil.py`. It is for reading and test generation, uses variable-time arithmetic and MUST NOT be used with real funds. C changes against the pinned libraries, a patch series for Jade, and the rest of the evidence are in the [anti-exfil repository](https://github.com/AvilaLabs/anti-exfil/tree/a038288ae6a6408d74ae7483c3917affb8f153be).
+Protocol arithmetic is in `bip-anti-exfil/anti_exfil.py`. It is for reading and test generation, uses variable-time arithmetic and MUST NOT be used with real funds. C changes against the pinned libraries, a patch series for Jade, and the rest of the evidence are in the [anti-exfil repository](https://github.com/AvilaLabs/anti-exfil/tree/e0ec097dab99122dce123434ada0d7b9a977b7b2).
 
 ## Test vectors
 
-`bip-anti-exfil/bip-anti-exfil.json` gives `sk`, `m`, `rho`, `pk`, `hc`, `R0_bytes` and `sig` for both schemes: odd and even `R0`, `P` and `W`, empty and long BIP340 messages, and tuples a host must reject. Failure cases such as `k0 = 0` cannot be reached with real hashes, so their vectors state the hash output a test must substitute. The file's `specification_revision` names the revision that last changed it, 0.16. `bip-anti-exfil/bip-anti-exfil-ecdsa-rfc6979.json` gives `R0_bytes` and `sig` under the alternative ECDSA derivation for the ten valid ECDSA cases, with the same `sk`, `m` and `rho`. They match unmodified secp256k1-zkp byte for byte. `bip-anti-exfil/check_bip_vectors.py` recomputes every vector in both files with its own curve arithmetic.
+`bip-anti-exfil/bip-anti-exfil.json` gives `sk`, `m`, `rho`, `pk`, `hc`, `R0_bytes` and `sig` for both schemes: odd and even `R0`, `P` and `W`, empty and long BIP340 messages, and tuples a host must reject. Failure cases such as `k0 = 0` cannot be reached with real hashes, so their vectors state the hash output a test must substitute. The file's `specification_revision` names the revision that last changed its cases, 0.22. `bip-anti-exfil/bip-anti-exfil-ecdsa-rfc6979.json` gives `R0_bytes` and `sig` under the alternative ECDSA derivation for the ten valid ECDSA cases, with the same `sk`, `m` and `rho`. They match unmodified secp256k1-zkp byte for byte. `bip-anti-exfil/check_bip_vectors.py` recomputes every vector in both files with its own curve arithmetic.
 
 ## Security considerations
 
-**What is proved.** The [security argument](https://github.com/AvilaLabs/anti-exfil/blob/a038288ae6a6408d74ae7483c3917affb8f153be/spec/security-argument.md) gives a game-based reduction in the random oracle model for one honestly generated key used only through this protocol, against a malicious host: a forgery on an unapproved message yields a forgery against plain BIP340 or ECDSA, with a loss factor of `q_s + 1` plus small statistical terms. No cryptographer has reviewed it and it has no whole-proof machine check, so it is a candidate and not an established result.
+**What is proved.** The [security argument](https://github.com/AvilaLabs/anti-exfil/blob/e0ec097dab99122dce123434ada0d7b9a977b7b2/spec/security-argument.md) gives a game-based reduction in the random oracle model for one honestly generated key used only through this protocol, against a malicious host: a forgery on an unapproved message yields a forgery against plain BIP340 or ECDSA, with a loss factor of `q_s + 1` plus small statistical terms. No cryptographer has reviewed it and it has no whole-proof machine check, so it is a candidate and not an established result.
 
 **What is not proved.** The proof does not cover goal 2, the concrete SHA-256 function, use of the same key with ordinary signing, either scheme under one key, the alternative ECDSA derivation, or related keys such as a Taproot output key and its known-offset internal key or non-hardened BIP32 children. The reduction assumes plain ECDSA is unforgeable. The security argument has a candidate extension to related keys, which assumes unforgeability under related keys, for BIP340 and ECDSA, and that assumption is unproved.
 

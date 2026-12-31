@@ -177,7 +177,7 @@ def bip340_verify(pk, m, sig):
     r, s = b2i(sig[:32]), b2i(sig[32:])
     if Q is None or r >= P or s >= N:
         return False
-    e = b2i(real_tagged("BIP0340/challenge", sig[:32] + pk + m)) % N
+    e = b2i(Hash.th("BIP0340/challenge", sig[:32] + pk + m)) % N
     R = point_add(pmul(s), pneg(pmul(e, Q)))
     return R is not None and R[1] % 2 == 0 and R[0] == r
 
@@ -553,8 +553,10 @@ def run_rfc6979(path, main_doc):
 
 
 def main():
-    path = ROOT / "vectors/bip-anti-exfil.json"
-    rpath = ROOT / "vectors/bip-anti-exfil-ecdsa-rfc6979.json"
+    here = pathlib.Path(__file__).resolve().parent
+    base = here if (here / "bip-anti-exfil.json").exists() else ROOT / "vectors"
+    path = base / "bip-anti-exfil.json"
+    rpath = base / "bip-anti-exfil-ecdsa-rfc6979.json"
     args = sys.argv[1:]
     while args:
         if len(args) >= 2 and args[0] == "--json":

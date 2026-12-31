@@ -1,6 +1,6 @@
 {
   "title": "Anti-exfil signing for BIP340 and ECDSA: test vectors",
-  "specification_revision": "0.16",
+  "specification_revision": "0.22",
   "license": "MIT",
   "keys_are_artificial": true,
   "encoding": "All byte strings are lowercase hex. An empty message is the empty string.",
@@ -612,6 +612,20 @@
         "expected": "reject"
       },
       {
+        "id": "bip340-reject-isolated-R-odd-y",
+        "defect": "isolated_R_odd_y",
+        "isolates": "BIP340 Verify: the recomputed point must have even y",
+        "comment": "The signer did not negate the final nonce although y(W) is odd. R0 is 1*G, x(W) equals the first half of sig, and s*G - e*P has the right x but odd y, so only the even-y check of BIP340 Verify refuses it.",
+        "fails_at_step": 5,
+        "seed": "anti-exfil vector/bip340/isolated/R-odd-y",
+        "pk": "0c0cef1c53de42b836dc39336810dc26f145f7715f9d88f3526da8519c23f76b",
+        "m": "bc4a45da61879fe1b8dcb04b0d207bede57c753cbc7648d182766fa5c3595465",
+        "rho": "68a9eb5311d3ef5a676596abcf1243596750c53f41e8af1b5f0cf458ad192a6a",
+        "R0_bytes": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "sig": "ed577fd8e78a72b660df117a2b8584eab5a3499385d9355428259a64859ad83a95f74f481175de2161440287b593284647763b89559bb5b30f9c76ecd62cf78a",
+        "expected": "reject"
+      },
+      {
         "id": "bip340-reject-isolated-R0-prefix-04",
         "defect": "isolated_R0_unparsable",
         "isolates": "parse33(R0_bytes) must succeed",
@@ -878,6 +892,29 @@
         "sig": "b15402bb73fa8d9807a6b96f3bc0cc3233543f458aa5f8bbf866bd1b403802c8fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
         "fails_at_step": 5,
         "expected": "reject"
+      },
+      {
+        "id": "bip340-forced-isolated-k0-reduced",
+        "requires_hash_override": true,
+        "isolates": "step 2: k0 = int(hash) mod n, so an output above n is reduced and not refused",
+        "comment": "The nonce hash returns n + 1, so k0 = 1 and R0 = G. The device must return exactly R0_bytes and sig. A device that fails on an output of n or more, as the ECDSA protocol does, fails this case.",
+        "operations": [
+          "device_commit",
+          "device_sign"
+        ],
+        "forced_hash": {
+          "tag": "s2c/schnorr/nonce",
+          "output": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364142",
+          "why": "k0 = (n + 1) mod n = 1"
+        },
+        "seed": "anti-exfil vector/bip340/isolated/k0-reduced",
+        "sk": "aec5df278e2556cf3768ad42975de837410e0e89ef3184eefb884a87ed2909c9",
+        "m": "1b9b54219855f772d194a0bb491ac827332f27d8ea1d87c9f7435bf81e4fe7f9",
+        "rho": "ee375032fbe8220dfcf91640bc29fe68f09711750d04993c03caf07c2b8ae539",
+        "hc": "1f090c20deb69560194fe98065f67b181154c2417993efd3e91f360478d32395",
+        "R0_bytes": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "sig": "35f1c3f628a1f84bf8db07692ba2ba4d67c905292a4be91fac97a95cac3c87b4b43421854803b91020a4033233ff12414f8c78575dc9cfbe6a454afc0074e8a6",
+        "expected": "device_produces"
       }
     ]
   },
@@ -1867,6 +1904,28 @@
         "expected": "reject"
       },
       {
+        "id": "ecdsa-forced-isolated-V-not-W",
+        "requires_hash_override": true,
+        "isolates": "V must equal W or -W",
+        "comment": "The point-tweak hash returns 0, so W = R0, whose x coordinate is n + 2. The signature is an ordinary valid low-s signature for pk with r = 2, and x(W) mod n equals r, but verification recomputes the point V with x coordinate 2. V is neither W nor -W, and only comparing the points refuses it. s is SHA256(seed || \"/s\") mod (n-1)/2, plus 1, and pk is solved from V, so no secret key is known.",
+        "operations": [
+          "host_verify"
+        ],
+        "forced_hash": {
+          "tag": "s2c/ecdsa/point",
+          "output": "0000000000000000000000000000000000000000000000000000000000000000",
+          "why": "t = 0, so W = R0"
+        },
+        "seed": "anti-exfil vector/ecdsa/isolated/V-not-W",
+        "pk": "022b0d742c3cd607c0c4c409017170033ce09001c0b23aaa7be74693011200aba0",
+        "m": "d9ddefc055d604e655e769ac40a479a46a4b89553f83c2c91af33f591c36c71e",
+        "rho": "c29891b05fbcdd941fe71308038c8254ff30579a754a56aeea59b58a44af7c9d",
+        "R0_bytes": "02fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364143",
+        "sig": "0000000000000000000000000000000000000000000000000000000000000002529755cd7f4e21d983758063b1ab1b8673773cfce79b94dcad67e066d8bfbf31",
+        "fails_at_step": 5,
+        "expected": "reject"
+      },
+      {
         "id": "ecdsa-forced-isolated-s-one-device",
         "requires_hash_override": true,
         "isolates": "step 4: s = 1 is a valid s and is not refused",
@@ -1967,6 +2026,28 @@
         "R0_bytes": "03774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb",
         "sig": "fe72c435413d33d48ac09c9161ba8b09683215439d62b7940502bda8b202e6ce7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0",
         "expected": "accept"
+      },
+      {
+        "id": "ecdsa-forced-isolated-s-above-low-limit-host",
+        "requires_hash_override": true,
+        "isolates": "host step 4: s <= (n-1)/2 excludes the next value",
+        "comment": "The signature of the previous case with s replaced by n - s = (n-1)/2 + 1, the smallest high s. It satisfies the ECDSA equation, so only the low-s limit refuses it.",
+        "operations": [
+          "host_verify"
+        ],
+        "forced_hash": {
+          "tag": "s2c/ecdsa/point",
+          "output": "000000000000000000000000000000000000000000000000000000000000000d",
+          "why": "t = 13"
+        },
+        "seed": "anti-exfil vector/ecdsa/isolated/s-low-limit",
+        "pk": "03c0141bf937978bb00de8f0022e1758f9f4628259937ceff59d400d4aeffa1b3d",
+        "m": "8a02d37dfee5bae4d1f57e2dab7f86b44c93044c4ccc8be5475ba1d644ba127f",
+        "rho": "64023da2847a0dbc6d7f6f973e7931f6363bff3f08c03f5b01209db0e98b926f",
+        "R0_bytes": "03774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb",
+        "sig": "fe72c435413d33d48ac09c9161ba8b09683215439d62b7940502bda8b202e6ce7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a1",
+        "fails_at_step": 4,
+        "expected": "reject"
       }
     ]
   }
