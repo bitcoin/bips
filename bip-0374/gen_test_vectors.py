@@ -92,6 +92,13 @@ def gen_all_generate_proof_vectors(f):
     writer.writerow((idx, G.to_bytes_compressed().hex(), f"{a:064x}", B_infinity_str, auxrand.hex(), msg.hex(), "INVALID", f"Failure case (B is point at infinity)"))
     idx += 1
 
+    # failure case: G is point at infinity
+    G_infinity = GE()
+    G_infinity_str = "INFINITY"
+    assert dleq_generate_proof(a, B, auxrand, G=G_infinity, m=msg) is None
+    writer.writerow((idx, G_infinity_str, f"{a:064x}", B.to_bytes_compressed().hex(), auxrand.hex(), msg.hex(), "INVALID", f"Failure case (G is point at infinity)"))
+    idx += 1
+
 
 def gen_all_verify_proof_vectors(f):
     writer = csv.writer(f)
