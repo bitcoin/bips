@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -135,38 +136,53 @@ func fetchPrevOutputScripts(client *rpcclient.Client, block *wire.MsgBlock) ([][
 	return prevScripts, nil
 }
 
-func main() {
-	var (
-		writerFile      *JSONTestWriter
-		prevBasicHeader chainhash.Hash
-	)
-	fName := fmt.Sprintf("testnet-%02d.json", fp)
-	file, err := os.Create(fName)
+func writeTestVectors(path string, generate func(*JSONTestWriter) error) error {
+	// A private staging directory keeps unfinished output private while os.Create
+	// applies the usual umask. Keep it on the destination filesystem for rename.
+	name := filepath.Base(path)
+	stagingDir, err := os.MkdirTemp(filepath.Dir(path), "."+name+"-*")
 	if err != nil {
-		fmt.Println("Error creating output file: ", err.Error())
-		return
+		return err
+	}
+	defer os.RemoveAll(stagingDir)
+
+	file, err := os.Create(filepath.Join(stagingDir, name))
+	if err != nil {
+		return err
 	}
 	defer file.Close()
 
-	writer := &JSONTestWriter{
-		writer: file,
+	writer := NewJSONTestWriter(file)
+	if err := generate(writer); err != nil {
+		return err
 	}
-	defer writer.Close()
+	if err := writer.Close(); err != nil {
+		return err
+	}
+	if info, err := os.Stat(path); err == nil {
+		if err := file.Chmod(info.Mode().Perm()); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
 
-	err = writer.WriteComment("Block Height,Block Hash,Block," +
+func generateTestVectors(writer *JSONTestWriter) error {
+	err := writer.WriteComment("Block Height,Block Hash,Block," +
 		"[Prev Output Scripts for Block],Previous Basic Header," +
 		"Basic Filter,Basic Header,Notes")
 	if err != nil {
-		fmt.Println("Error writing to output file: ", err.Error())
-		return
+		return fmt.Errorf("error writing to output file: %w", err)
 	}
-
-	writerFile = writer
 
 	cert, err := os.ReadFile(defaultBtcdRPCCertFile)
 	if err != nil {
-		fmt.Println("Couldn't read RPC cert: ", err.Error())
-		return
+		return fmt.Errorf("couldn't read RPC cert: %w", err)
 	}
 
 	conf := rpcclient.ConnConfig{
@@ -178,47 +194,41 @@ func main() {
 	}
 	client, err := rpcclient.New(&conf, nil)
 	if err != nil {
-		fmt.Println("Couldn't create a new client: ", err.Error())
-		return
+		return fmt.Errorf("couldn't create a new client: %w", err)
 	}
 
+	var prevBasicHeader chainhash.Hash
 	var testBlockIndex int
 	for height := 0; testBlockIndex < len(testBlockHeights); height++ {
 		blockHash, err := client.GetBlockHash(int64(height))
 		if err != nil {
-			fmt.Println("Couldn't get block hash: ", err.Error())
-			return
+			return fmt.Errorf("couldn't get block hash: %w", err)
 		}
 
 		block, err := client.GetBlock(blockHash)
 		if err != nil {
-			fmt.Println("Couldn't get block data: ", err.Error())
-			return
+			return fmt.Errorf("couldn't get block data: %w", err)
 		}
 
 		var blockBuf bytes.Buffer
 		err = block.Serialize(&blockBuf)
 		if err != nil {
-			fmt.Println("Error serializing block to buffer: ", err.Error())
-			return
+			return fmt.Errorf("error serializing block to buffer: %w", err)
 		}
 		blockBytes := blockBuf.Bytes()
 
 		prevOutputScripts, err := fetchPrevOutputScripts(client, block)
 		if err != nil {
-			fmt.Println("Couldn't fetch prev output scripts: ", err)
-			return
+			return fmt.Errorf("couldn't fetch prev output scripts: %w", err)
 		}
 
 		basicFilter, err := builder.BuildBasicFilter(block, prevOutputScripts)
 		if err != nil {
-			fmt.Println("Error generating basic filter: ", err.Error())
-			return
+			return fmt.Errorf("error generating basic filter: %w", err)
 		}
 		basicHeader, err := builder.MakeHeaderForFilter(basicFilter, prevBasicHeader)
 		if err != nil {
-			fmt.Println("Error generating header for filter: ", err.Error())
-			return
+			return fmt.Errorf("error generating header for filter: %w", err)
 		}
 
 		// We'll now ensure that we've constructed the same filter as
@@ -227,34 +237,28 @@ func main() {
 			blockHash, wire.GCSFilterRegular,
 		)
 		if err != nil {
-			fmt.Println("Error getting basic filter: ",
-				err.Error())
-			return
+			return fmt.Errorf("error getting basic filter: %w", err)
 		}
 
 		nBytes, err := basicFilter.NBytes()
 		if err != nil {
-			fmt.Println("Couldn't get NBytes(): ", err)
-			return
+			return fmt.Errorf("couldn't get NBytes(): %w", err)
 		}
 		if !bytes.Equal(filter.Data, nBytes) {
 			// Don't error on empty filters
-			fmt.Printf("basic filter doesn't match: generated "+
+			return fmt.Errorf("basic filter doesn't match: generated "+
 				"%x, rpc returns %x, block %v", nBytes,
 				filter.Data, spew.Sdump(block))
-			return
 		}
 
 		header, err := client.GetCFilterHeader(
 			blockHash, wire.GCSFilterRegular,
 		)
 		if err != nil {
-			fmt.Println("Error getting basic header: ", err.Error())
-			return
+			return fmt.Errorf("error getting basic header: %w", err)
 		}
 		if !bytes.Equal(header.PrevFilterHeader[:], basicHeader[:]) {
-			fmt.Println("Basic header doesn't match!")
-			return
+			return errors.New("basic header doesn't match")
 		}
 
 		if height%1000 == 0 {
@@ -265,8 +269,7 @@ func main() {
 			var bfBytes []byte
 			bfBytes, err = basicFilter.NBytes()
 			if err != nil {
-				fmt.Println("Couldn't get NBytes(): ", err)
-				return
+				return fmt.Errorf("couldn't get NBytes(): %w", err)
 			}
 
 			prevScriptStrings := make([]string, len(prevOutputScripts))
@@ -284,15 +287,21 @@ func main() {
 				basicHeader.String(),
 				testBlockHeights[testBlockIndex].comment,
 			}
-			err = writerFile.WriteTestCase(row)
-			if err != nil {
-				fmt.Println("Error writing test case to output: ", err.Error())
-				return
+			if err := writer.WriteTestCase(row); err != nil {
+				return fmt.Errorf("error writing test case to output: %w", err)
 			}
 
 			testBlockIndex++
 		}
 
 		prevBasicHeader = basicHeader
+	}
+	return nil
+}
+
+func main() {
+	path := fmt.Sprintf("testnet-%02d.json", fp)
+	if err := writeTestVectors(path, generateTestVectors); err != nil {
+		fmt.Println(err)
 	}
 }
