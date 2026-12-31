@@ -130,7 +130,7 @@ class WalletPolicy(object):
                     break
 
         # operators for which the KEY is the first argument
-        operators_key_first = ["pk", "pkh", "pk_h", "pk_k", "tr"]
+        operators_key_first = ["pk", "pkh", "wpkh", "pk_h", "pk_k", "tr"]
         # operators for which the KEY is everything except the first argument
         operators_key_all_but_first = [
             "multi", "sortedmulti", "multi_a", "sortedmulti_a"]
