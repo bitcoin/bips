@@ -7,6 +7,7 @@
   Type: Specification
   Assigned: 2024-06-04
   License: CC0-1.0
+  Version: 1.0.1
   Requires: 32, 174, 327, 328, 370
 </pre>
 
@@ -66,32 +67,35 @@ required for aggregation. If sorting was done, then the keys must be in the sort
 |-
 | rowspan="2"|MuSig2 Public Nonce
 | rowspan="2"|<tt>PSBT_IN_MUSIG2_PUB_NONCE = 0x1b</tt>
-| <tt><33 byte participant pubkey (compressed)> <33 byte aggregate pubkey (compressed)> <32 byte hash or omitted></tt>
+| <tt><33 byte participant pubkey (compressed)> <33 byte signed-for pubkey (compressed)> <32 byte hash or omitted></tt>
 | <tt><66 byte public nonce></tt>
 | rowspan="2"|
 | rowspan="2"|
 | rowspan="2"| 0, 2
 |-
-| The compressed public key of the participant providing this nonce, followed by the compressed aggregate public
+| The compressed public key of the participant providing this nonce, followed by the compressed signed-for public
 key the participant is providing the nonce for, followed by the [[bip-0341.mediawiki|BIP 341]] tapleaf hash of
-the Taproot leaf script that will be signed. If the aggregate key is the Taproot internal key or the
-Taproot output key, then the tapleaf hash must be omitted. The compressed participant public key must be
+the Taproot leaf script that will be signed. The signed-for public key is the aggregate public key with all
+tweaks used for this signature applied (any [[bip-0328.mediawiki|BIP 328]] derivation tweaks and, for a Taproot
+key path spend whose internal key is the aggregate public key or derived from it, the [[bip-0341.mediawiki|BIP 341]]
+Taproot tweak), i.e. the ''GetPlainPubkey'' of the final [[bip-0327.mediawiki|BIP 327]] KeyAgg Context. For a Taproot key path spend, the tapleaf hash must be omitted.
+The compressed signed-for public key must be
 the Taproot output key or found in a script. It is not the internal key nor the aggregate public key that
 it was derived from, if it was derived from an aggregate key.
 | The public nonce produced by the <tt>NonceGen</tt> algorithm.
 |-
 | rowspan="2"|MuSig2 Participant Partial Signature
 | rowspan="2"|<tt>PSBT_IN_MUSIG2_PARTIAL_SIG = 0x1c</tt>
-| <tt><33 byte participant pubkey (compressed)> <33 byte aggregate pubkey (compressed)> <32 byte hash or omitted></tt>
+| <tt><33 byte participant pubkey (compressed)> <33 byte signed-for pubkey (compressed)> <32 byte hash or omitted></tt>
 | <tt><32 byte partial signature></tt>
 | rowspan="2"|
 | rowspan="2"|
 | rowspan="2"| 0, 2
 |-
 | The compressed public key of the participant providing this partial signature, followed by the
-compressed aggregate public key the participant is providing the signature for, followed by the [[bip-0341.mediawiki|BIP 341]] tapleaf hash
-of the Taproot leaf script that will be signed. If the aggregate key is the Taproot internal key or
-the Taproot output key, then the tapleaf hash must be omitted. Note that the compressed participant public key must be
+compressed signed-for public key (as defined for <tt>PSBT_IN_MUSIG2_PUB_NONCE</tt>) the participant is providing the signature for,
+followed by the [[bip-0341.mediawiki|BIP 341]] tapleaf hash of the Taproot leaf script that will be signed. For a Taproot
+key path spend, the tapleaf hash must be omitted. Note that the compressed signed-for public key must be
 the Taproot output key or found in a script. It is not the internal key nor the aggregate public key that
 it was derived from, if it was derived from an aggregate key.
 | The partial signature produced by the <tt>Sign</tt> algorithm.
@@ -136,8 +140,8 @@ An aggregate public key that appears directly in the script or internal key may 
 of deriving child pubkeys from participant xpubs. If the updater has this derivation information, it
 should also add <tt>PSBT_IN_TAP_BIP32_DERIVATION</tt> for each participant public key.
 
-If the public key found was derived from an aggregate public key, then all MuSig2 PSBT fields for
-that public key should contain the aggregate public key rather than the found pubkey itself. The
+If the public key found was derived from an aggregate public key, then the <tt>PSBT_IN_MUSIG2_PARTICIPANT_PUBKEYS</tt>
+field for that public key should contain the aggregate public key rather than the found pubkey itself. The
 updater should also add <tt>PSBT_IN_TAP_BIP32_DERIVATION</tt> that contains the derivation path used
 to derive the found pubkey from the aggregate pubkey.
 Derivation from the aggregate pubkey can be assumed to follow [[bip-0328.mediawiki|BIP 328]]
@@ -296,6 +300,15 @@ The following are invalid PSBTs
 ==Reference implementation==
 
 The reference implementation of the PSBT format is available at Bitcoin Core [[https://github.com/bitcoin/bitcoin/pull/31247|PR #31247]].
+
+==Changelog==
+
+* '''1.0.1''' (2026-11-28):
+** Clarify that the keydata of <tt>PSBT_IN_MUSIG2_PUB_NONCE</tt> and <tt>PSBT_IN_MUSIG2_PARTIAL_SIG</tt> contains the signed-for public key (the Taproot output key or a key in a script), which may differ from the aggregate public key in <tt>PSBT_IN_MUSIG2_PARTICIPANT_PUBKEYS</tt>
+** Clarify that the tapleaf hash is omitted for Taproot key path spends
+** Restrict the Updater rule for a key derived from an aggregate public key to <tt>PSBT_IN_MUSIG2_PARTICIPANT_PUBKEYS</tt>, which contains the aggregate public key
+* '''1.0.0''' (2025-02-13):
+** Complete planned work on the BIP
 
 ==Acknowledgements==
 
