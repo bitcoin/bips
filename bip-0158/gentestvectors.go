@@ -1,9 +1,7 @@
-// This program connects to your local btcd and generates test vectors for
-// 5 blocks and collision space sizes of 1-32 bits. Change the RPC cert path
-// and credentials to run on your system. The program assumes you're running
-// a btcd with cfilter support, which mainline btcd doesn't have; in order to
-// circumvent this assumption, comment out the if block that checks the
-// filter size of DefaultP.
+// This program generates basic block filter test vectors for the testnet blocks
+// listed in testBlockHeights. It requires a local btcd node with getcfilter and
+// getcfilterheader RPC support. Adjust the RPC certificate path and credentials
+// to match your local setup.
 
 package main
 
@@ -32,7 +30,7 @@ var (
 		{0, "Genesis block"},
 		{2, ""},
 		{3, ""},
-		{15007, "Tx has non-standard OP_RETURN output followed by opcodes"},
+		{15007, "Single coinbase transaction with one pay-to-pubkey output"},
 		{49291, "Tx pays to empty output script"},
 		{180480, "Tx spends from empty output script"},
 		{926485, "Duplicate pushdata 913bcc2be49cb534c20474c4dee1e9c4c317e7eb"},
