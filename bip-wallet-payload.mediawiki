@@ -6,7 +6,7 @@
   Type: Specification
   Assigned: ?
   Licence: BSD-2-Clause
-  Requires: 329, 380, 388, 389
+  Requires: 329, 340, 341, 350, 352, 380, 388, 389, 392
 
 __NOTOC__
 
@@ -43,6 +43,8 @@ By defining a standard payload and mandating that it be wrapped in a robust cryp
 * '''BIP389:''' Uses multipath descriptor key expressions.
 * '''BIP329:''' Label semantics are mirrored in metadata.
 * '''BIP32/BIP39:''' Seed usage follows these specifications.
+* '''BIP352:''' Defines Silent Payments, including their address format and label mechanism.
+* '''BIP392:''' Defines Silent Payment output script descriptors.
 * '''RFC 8949:''' Concise Binary Object Representation (CBOR) used for wallet serialisation.
 
 == Workflow ==
@@ -539,10 +541,18 @@ taproot-address-type =
     ((tstr .size (14..90)) .and (tstr .regexp "bc1p[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,86}")) /   ; mainnet SegWit v1 (Bech32m / P2TR)
     ((tstr .size (14..90)) .and (tstr .regexp "tb1p[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,86}"))     ; testnet/signet SegWit v1 (Bech32m / P2TR)
 
+; BIP352 Silent Payment addresses (Bech32m)
+silent-payment-address-type =
+    ((tstr .size (10..120)) .and
+     (tstr .regexp "^sp1q[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$")) /
+    ((tstr .size (10..120)) .and
+     (tstr .regexp "^tsp1q[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$"))
+
 address-type = p2pkh-address-type /
                p2sh-address-type /
                segwit-address-type /
-               taproot-address-type
+               taproot-address-type /
+               silent-payment-address-type
 
 ; Mnemonic
 mnemonic-type = [12*12 tstr] /
@@ -572,7 +582,7 @@ electrum-seed-extension = tstr
 ; Bitcoin output descriptor (basic structural validation)
 descriptor-type =
     (tstr .size (5..4096)) .and
-    (tstr .regexp "^(pk|pkh|wpkh|wsh|sh|tr|rawtr|multi|sortedmulti|multi_a|sortedmulti_a|combo|raw|addr)\\([0-9a-zA-Z()\\[\\]/,'*._<>;:-]+\\)$")
+    (tstr .regexp "^(pk|pkh|wpkh|wsh|sh|tr|rawtr|multi|sortedmulti|multi_a|sortedmulti_a|combo|raw|addr|sp)\\([0-9a-zA-Z()\\[\\]/,'*._<>;:-]+\\)$")
 
 ; 8-character checksum string using Bech32 charset
 checksum-type = (tstr .size 8) .and (tstr .regexp "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}")
@@ -900,7 +910,8 @@ address-metadata = {
     ? 201: role-type,      ; 0=receive,1=change
     ? 202: bool,           ; is_used
     ? 203: uint32,         ; use_count
-    ; * 204..299 => any,   ; reserved extension range
+    ? 204: uint32,         ; Silent Payment label index
+    ; * 205..299 => any,   ; reserved extension range
 }
 
 ; ==========================
@@ -1221,10 +1232,18 @@ taproot-address-type =
     ((tstr .size (14..90)) .and (tstr .regexp "bc1p[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,86}")) /   ; mainnet SegWit v1 (Bech32m / P2TR)
     ((tstr .size (14..90)) .and (tstr .regexp "tb1p[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{10,86}"))     ; testnet/signet SegWit v1 (Bech32m / P2TR)
 
+; BIP352 Silent Payment addresses (Bech32m)
+silent-payment-address-type =
+    ((tstr .size (10..120)) .and
+     (tstr .regexp "^sp1q[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$")) /
+    ((tstr .size (10..120)) .and
+     (tstr .regexp "^tsp1q[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$"))
+
 address-type = p2pkh-address-type /
                p2sh-address-type /
                segwit-address-type /
-               taproot-address-type
+               taproot-address-type /
+               silent-payment-address-type
 
 ; Mnemonic
 mnemonic-type = [12*12 tstr] /
@@ -1254,7 +1273,7 @@ electrum-seed-extension = tstr
 ; Bitcoin output descriptor (basic structural validation)
 descriptor-type =
     (tstr .size (5..4096)) .and
-    (tstr .regexp "^(pk|pkh|wpkh|wsh|sh|tr|rawtr|multi|sortedmulti|multi_a|sortedmulti_a|combo|raw|addr)\\([0-9a-zA-Z()\\[\\]/,'*._<>;:-]+\\)$")
+    (tstr .regexp "^(pk|pkh|wpkh|wsh|sh|tr|rawtr|multi|sortedmulti|multi_a|sortedmulti_a|combo|raw|addr|sp)\\([0-9a-zA-Z()\\[\\]/,'*._<>;:-]+\\)$")
 
 ; 8-character checksum string using Bech32 charset
 checksum-type = (tstr .size 8) .and (tstr .regexp "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{8}")
@@ -1582,7 +1601,8 @@ address-metadata = {
     ? 201: role-type,      ; 0=receive,1=change
     ? 202: bool,           ; is_used
     ? 203: uint32,         ; use_count
-    ; * 204..299 => any,   ; reserved extension range
+    ? 204: uint32,         ; Silent Payment label index
+    ; * 205..299 => any,   ; reserved extension range
 }
 
 ; ==========================
@@ -1801,6 +1821,8 @@ This BIP is licensed under the BSD 2-clause licence.
 * <a href="https://github.com/bitcoin/bips/blob/master/bip-0380.mediawiki" class="wikilink" title="BIP 380: Output Script Descriptors">BIP 380: Output Script Descriptors</a>
 * <a href="https://github.com/bitcoin/bips/blob/master/bip-0388.mediawiki" class="wikilink" title="BIP 388: Wallet Policies for Descriptor Wallets">BIP 388: Wallet Policies for Descriptor Wallets</a>
 * <a href="https://github.com/bitcoin/bips/blob/master/bip-0389.mediawiki" class="wikilink" title="BIP 389: Multipath Descriptor Key Expressions">BIP 389: Multipath Descriptor Key Expressions</a>
+* <a href="https://github.com/bitcoin/bips/blob/master/bip-0352.mediawiki" class="wikilink" title="BIP 352: Silent Payments">BIP 352: Silent Payments</a>
+* <a href="https://github.com/bitcoin/bips/blob/master/bip-0392.mediawiki" class="wikilink" title="BIP 392: Silent Payment Output Script Descriptors">BIP 392: Silent Payment Output Script Descriptors</a>
 * <a href="https://www.rfc-editor.org/rfc/rfc8949.html" class="wikilink" title="RFC 8949: Concise Binary Object Representation (CBOR)">RFC 8949: Concise Binary Object Representation (CBOR)</a>
 * <a href="https://www.rfc-editor.org/rfc/rfc8610.html" class="wikilink" title="RFC 8610: Concise Data Definition Language (CDDL)">RFC 8610: Concise Data Definition Language (CDDL)</a>
 * <a href="https://www.iana.org/assignments/cbor-tags/cbor-tags.xhtml" class="wikilink" title="IANA CBOR Tags Registry">IANA CBOR Tags Registry</a>
