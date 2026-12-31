@@ -8,11 +8,11 @@
   Assigned: ?
   License: MIT
   Discussion: 2026-11-05: https://groups.google.com/d/msgid/bitcoindev/CAOuFX60em-d%3DJW%2BFmQe6G6mP58Gs6kpwuRwVLC5nwT8oO9HsXg%40mail.gmail.com
-  Version: 0.21.0
+  Version: 0.22.0
   Requires: 66, 143, 174, 340, 341, 342, 370, 371, 373
 ```
 
-Requires the anti-exfil signing BIP, called "the protocol" here, whose steps and failure rules apply throughout.
+Requires the anti-exfil signing BIP, called "the protocol" here, whose steps and failure rules apply throughout. The **signer** is the protocol's device, or a driver and device together as described under Drivers.
 
 ## Abstract
 
@@ -68,7 +68,7 @@ A **direct push** of a key is the single opcode equal to its length, `0x21` for 
 
 **Script-path pairs.** Exactly one `PSBT_IN_TAP_LEAF_SCRIPT` entry MUST match the leaf hash. Its leaf version MUST be `0xC0`, and its control block MUST compute the spent output key with at most 128 path elements. Exactly one `OP_CHECKSIG`, `OP_CHECKSIGVERIFY` or `OP_CHECKSIGADD` in the leaf MUST be immediately preceded by a 32-byte direct push of this key. Other keys in the leaf do not count. Scripts containing an `OP_SUCCESSx` opcode fail. Leaf version `0xC0` and the limit of 128 elements come from BIP 341 and BIP 342. Requiring one position means the signature has one role in the leaf that the user can be shown.
 
-**Unsupported.** The script code for any pair MUST NOT contain `OP_CODESEPARATOR` as an opcode, because it changes what the signature hash covers. Each of these also fails:
+**Unsupported.** The script code or leaf script for any pair MUST NOT contain `OP_CODESEPARATOR` as an opcode, because it changes what the signature hash covers. Each of these also fails:
 
 - a 65-byte key identifier
 - on an input with a pair, a derivation record whose 65-byte key, with prefix `0x04`, `0x06` or `0x07`, has the x coordinate of a device key, because that is the same secret under another encoding
@@ -106,18 +106,18 @@ Before sending a request, the host MUST tell the user it is requesting anti-exfi
 **First pass.**
 
 1. Build a request from the host's PSBT with `PSBT_IN_AE_HOST_COMMITMENT` for each pair, and send it.
-2. Handle the response as below. Store each `PSBT_IN_AE_NONCE_COMMITMENT`, failing if any is missing or fails `parse33`. If two pairs have nonce commitments with the same x-coordinate, whichever keys they use, the attempt fails. Discard the response.
+2. Handle the response as below. Reject the response if any `PSBT_IN_AE_NONCE_COMMITMENT` is missing or fails `parse33`, or if two pairs have nonce commitments with the same x-coordinate, whichever keys they use. Otherwise keep each one in memory. Discard the response.
 
 **Second pass.**
 
-3. Build a new request with `PSBT_IN_AE_HOST_RANDOMNESS` for each pair and no other anti-exfil field. It MUST have the same transaction and pair set as the first. If either has changed, end the attempt, erase its values, and start over with new `rho` values. That attempt ends as abandoned unless a failure was already counted for it.
-4. Handle the response as below. Read the signature for each pair and run step 5 of the protocol with the signature hash the host computed itself. For ECDSA, the field is the DER encoding of `(r, s)` plus a sighash byte, and a field that is not strict DER (BIP 66) fails. For BIP340, the field is `sig` alone for `SIGHASH_DEFAULT` and `sig` plus the sighash byte otherwise. For either scheme, the sighash type carried by the signature field MUST be the expected one, where a 64-byte BIP340 signature carries `SIGHASH_DEFAULT`. A `PSBT_IN_SIGHASH_TYPE` in the response is not consulted. If any check fails, reject every signature in the response and fail the attempt.
+3. Build a new request with `PSBT_IN_AE_HOST_RANDOMNESS` for each pair and no other anti-exfil field. It MUST have the same transaction and pair set as the first, and the same signature hash for each pair. If any of these has changed, end the attempt, erase its values, and start over with new `rho` values. That attempt ends as abandoned unless a failure was already counted for it.
+4. Handle the response as below. Read the signature for each pair and run step 5 of the protocol with the signature hash the host computed itself. For ECDSA, the field is the DER encoding of `(r, s)` plus a sighash byte, and a field that is not strict DER (BIP 66) fails. For BIP340, the field is `sig` alone for `SIGHASH_DEFAULT` and `sig` plus the sighash byte otherwise. For either scheme, the sighash type carried by the signature field MUST be the expected one, where a 64-byte BIP340 signature carries `SIGHASH_DEFAULT`. A `PSBT_IN_SIGHASH_TYPE` in the response is not consulted. If any check fails, reject the whole response, including every signature in it.
 5. Add to the host's PSBT only fields it builds from the verified `(r, s)` or `sig` and the expected sighash type.
 6. For PSBT version 2, apply the BIP 370 flag updates to the host's own `PSBT_GLOBAL_TX_MODIFIABLE`, cumulatively for each signature and using its actual sighash type, with `SIGHASH_DEFAULT` counting as `SIGHASH_ALL`. An absent field has value zero. Preserve other flags, and create the field if an update needs to record a set flag.
 
 ### Handling a response
 
-The host takes only the requested commitments or signatures from a response, and copies nothing else. It fails the attempt if:
+The host takes only the requested commitments or signatures from a response, and copies nothing else. A rejected response is a failure event, and the protocol's rules decide whether the host retries or the attempt has failed. The host rejects the response if:
 
 - the core transaction differs from the request, whether read from the PSBT version 0 unsigned transaction or built from the version 2 fields
 - a requested commitment or signature is missing
@@ -128,11 +128,11 @@ The host takes only the requested commitments or signatures from a response, and
 
 The core transaction is the version, the locktime, each input's previous output and sequence, and each output's amount and script, in order. Comparing BIP 370 unique identifiers is not enough, because that identifier is computed with every sequence set to zero, and a changed sequence changes the signature hash.
 
-The host compares maps by key and does not depend on their order. It ignores other differences. PSBT libraries reserialize and add metadata, and these fields reach nobody because the host discards the response. Some libraries also drop signature fields from a finalized input when they serialize, as BIP 174 asks of a finalizer, which is why removal from such an input is allowed. A conforming signer never triggers the conditions above, so they do not fail an honest exchange.
+The host compares maps by key and does not depend on their order. It ignores other differences. PSBT libraries reserialize and add metadata, and these fields reach nobody because the host discards the response. Some libraries also drop signature fields from a finalized input when they serialize, as BIP 174 asks of a finalizer, which is why removal from such an input is allowed. A conforming signer never triggers the conditions above, so they do not reject an honest response.
 
 ### Signer
 
-A signer SHOULD keep each key to one scheme, by failing on a pair whose derivation path purpose does not match the input's script type where it can tell. The security argument does not cover one key used under both schemes.
+A signer SHOULD keep each key to one scheme, by failing on a pair whose derivation path purpose belongs to the other scheme, where it can tell. The security argument does not cover one key used under both schemes.
 
 A PSBT with any of these fields in an input map is a request under this protocol. A signer handles exactly the pairs named by these fields and MUST NOT add a signature for any other pair. If it fails on any pair, it fails for the whole PSBT and returns nothing.
 
@@ -157,14 +157,14 @@ In a conforming exchange these fields reach no other role. A role implementing t
 Many devices do not read PSBT. A driver then translates each request into the device's own messages and builds a response PSBT from what the device returns. The protocol counts such a driver as part of the host, even where the wallet calls driver and device together its signer. Towards the wallet it produces the responses a Signer would, under these rules:
 
 - Where a device offers a way to ask whether it implements the protocol, a driver SHOULD ask before sending a request.
-- It does not send a request to a device that it knows does not implement the protocol. Where it cannot tell beforehand, it fails when the response shows that the device did not run the protocol, such as a signature in the first pass or a missing nonce commitment. It MUST NOT return a signature that the device made in the ordinary way.
-- It builds each response from the request it was given, adding only the nonce commitment or signature the device returned for each requested pair. It MUST NOT pass on anything else the device produced, including error text, because that is device-chosen data. It reports a failure in its own words.
-- It MUST NOT log or store `rho` or `R0_bytes`, including in debug output.
+- It does not send a request to a device that it knows does not implement the protocol. Where it cannot tell beforehand, it fails when the response shows that the device did not run the protocol, such as a signature in the first pass or a missing nonce commitment. It MUST NOT return a signature that the device made in the ordinary way. If the device says it does not implement the protocol, the driver tells the wallet so, because the protocol has a rule for a device that used it before.
+- It builds each response from the request it was given, adding only the nonce commitment or signature the device returned for each requested pair. It MUST NOT pass on anything else the device produced, including error text, because that is device-chosen data. It reports a failure in its own words. The one exception is a nonce commitment for a requested pair: the driver reports it to the wallet even when it rejects the response that held it, so that the wallet can compare it with later ones.
+- It MUST NOT log `rho` or `R0_bytes`, including in debug output, or write them to durable storage.
 - It reports every failure to the wallet and MUST NOT repeat a device request on its own, because the wallet counts failure events and compares every `R0_bytes` it receives.
 
 The wallet draws `rho`, keeps the attempt records and the failure count, and handles each response as described above. A driver keeps no durable record. A driver that keeps no state between the two passes cannot run step 5 of the protocol for it, because the second request does not carry `R0_bytes`.
 
-A driver MAY instead run both passes within one call. The wallet then records the attempt as open before the call and passes `rho` to the driver over a channel as below. The driver sends the first request, keeps `R0_bytes` in memory, sends the second, runs the host's checks in step 5 for every pair, and returns a PSBT with the signatures and a result that states, in a form defined by that interface, that every check passed. If any pair fails, it returns no signature at all. It never returns `R0_bytes`. Any failure of the call is a failure event for the wallet and ends the attempt, and the wallet makes no same-`rho` retries, because it never sees `R0_bytes` to compare. A wallet MAY rely on that statement in place of running step 5 itself. An interface that returns device output without those checks MUST say that it does, and the wallet then treats the output as unchecked.
+A driver MAY instead run both passes within one call. The wallet then records the attempt as open before the call and passes `rho` to the driver over a channel as below. The driver sends the first request, runs all the host's checks on the response, and keeps `R0_bytes` in memory. Only then does it send the second request. It runs all the host's checks on that response, including step 5 for every pair, and returns a PSBT with the signatures and a result that states, in a form defined by that interface, that every check passed. If any pair fails, it returns no signature at all. It never returns `R0_bytes`. Any failure of the call is a failure event for the wallet and ends the attempt, except an unrelated decline, so the driver says whether a refusal came in the second pass. There are no retries with the same `rho` in this mode, because the wallet does not hold `R0_bytes` and the driver keeps nothing after the call. This departs from the retry the protocol recommends, and costs a new attempt after each fault. A wallet MAY rely on that statement in place of running step 5 itself. An interface that returns device output without those checks MUST say that it does, and the wallet then treats the output as unchecked.
 
 The programs of a host pass these fields to each other only over a channel that other users of the machine cannot read, such as a pipe. A command-line argument is visible to other processes and can be kept in shell history, so a request holding `PSBT_IN_AE_HOST_RANDOMNESS` MUST NOT be passed that way.
 
@@ -202,7 +202,7 @@ The removal step departs from the BIP 174 Signer role, and applies only to these
 
 ## Test vectors
 
-`bip-anti-exfil-psbt/bip-anti-exfil-psbt.json` gives, for each spend form and PSBT version, both requests, both responses and the host's result, plus each signer and host refusal and each difference a host must accept. Exchanges named `p2tr-key-root` use the optional key path of an output with a script tree. Each vector file's `specification_revision` names the revision that last changed it: the PSBT file 0.17, the seed file 0.16. Revision 0.18 changes no vector.
+`bip-anti-exfil-psbt/bip-anti-exfil-psbt.json` gives, for each spend form and PSBT version, both requests, both responses and the host's result, plus each signer and host refusal and each difference a host must accept. An exchange that uses an optional form or a sighash type a signer may refuse applies only to a signer that supports it, and the file marks these. Each vector file's `specification_revision` names the revision that last changed its cases.
 
 ## Acknowledgements
 

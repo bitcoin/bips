@@ -9,8 +9,10 @@ ordinary unknown fields.
 Validation here is structural: magic, version 0 or 2, duplicate keys, trailing
 bytes, the key data length (and where a BIP fixes it the value length) of every
 field BIPs 174, 370 and 371 define, the fields BIP 370 reserves for version 2,
-and the fields needed to read the core transaction. Stricter general PSBT
-validation is not applied (the PSBT document allows that, if stated).
+and the fields needed to read the core transaction. One stricter rule applies in
+spend.py: on a Taproot input with a pair, a PSBT_IN_MUSIG2_PARTICIPANT_PUBKEYS
+value whose length is not a multiple of 33 fails. The PSBT document allows
+stricter validation if it is stated.
 """
 import hashlib
 import struct

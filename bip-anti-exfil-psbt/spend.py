@@ -402,6 +402,8 @@ def _resolve_taproot(p, tx, i, keyid, value, spk, nwv, device_xonly, optional_fo
         root = m.get(b"\x18", b"")
         if len(root) not in (0, 32) or (b"\x18" in m and len(root) != 32):
             raise SpendError("bad_merkle_root", "bad TAP_MERKLE_ROOT")
+        if root and not optional_forms:
+            raise SpendError("optional_form_unsupported", "the key path of an output with a script tree is an optional form")
         tweak, qx, _ = tweaked_xonly(xkey, root)
         if qx != program:
             raise SpendError("tap_output_key_mismatch", "internal key and merkle root do not give the output key")

@@ -90,6 +90,10 @@ class UI:
     def confirm_reset(self, text):
         return False
 
+    def warn_no_longer_supported(self, device_id):
+        """A device that has completed an attempt before now says it does not implement the protocol.
+        Shown before any ordinary signing, which needs its own decision by the user."""
+
     def confirm_change_after_failure(self, info):
         """The previous attempt failed and this request carries a different transaction.
         True only if the user chooses to change it."""
@@ -273,8 +277,19 @@ class Store:
         def fn(d):
             r = self._rec(d, dev)
             r["open"].pop(seq, None)
-            if completed and isinstance(r.get("last"), dict):
-                r["last"]["failed"] = False
+            if completed:
+                r["completed"] = True           # this device has used the protocol; a reset keeps it
+                if isinstance(r.get("last"), dict):
+                    r["last"]["failed"] = False
+        self._mutate(fn)
+
+    def has_completed(self, dev):
+        return self.view(dev).get("completed") is True
+
+    def add_failure(self, dev):
+        """One failure with no attempt open."""
+        def fn(d):
+            self._rec(d, dev)["failures"] += 1
         self._mutate(fn)
 
     def reset(self, dev):
@@ -296,7 +311,8 @@ class Host:
     def __init__(self, wallet, store, ui, link, max_retries=3, failure_limit=5, rho_source=None,
                  repeat_step2_on_retry=False, optional_forms=True):
         self.wallet, self.store, self.ui, self.link = wallet, store, ui, link
-        self.max_retries, self.failure_limit = max_retries, failure_limit
+        self.max_retries = max_retries
+        self.failure_limit = failure_limit      # None turns the limit off, for tests only: the protocol requires one, of at most 16
         self._rho_source = rho_source or (lambda: secrets.token_bytes(32))
         self.repeat_step2_on_retry = repeat_step2_on_retry
         self.optional_forms = optional_forms
@@ -319,20 +335,20 @@ class Host:
                     elif pub in w.keys:
                         cands.append(pub)
             internal = m.get(b"\x17")
-            if internal is not None and internal in w.xonly:
-                cands.append(internal)
-            else:
-                for k, v in m.items():
-                    if k[:1] == b"\x16" and k[1:] in w.xonly:
-                        leaves = self._leaf_hashes(v)
-                        if not leaves:
-                            notes.append("input %d: device key record lists no leaf and is not the internal key" % i)
-                        for leaf in dict.fromkeys(leaves):
-                            if any(kk[:1] == b"\x15" and len(vv) >= 1 and S.tap_leaf_hash(vv[-1], vv[:-1]) == leaf
+            key_path = internal is not None and internal in w.xonly
+            if key_path:
+                cands.append(internal)          # and no script-path pair: only one path can spend the input
+            for k, v in m.items():
+                if k[:1] == b"\x16" and k[1:] in w.xonly:
+                    leaves = self._leaf_hashes(v)
+                    if not leaves and k[1:] != internal:
+                        notes.append("input %d: device key record lists no leaf and is not the internal key" % i)
+                    for leaf in dict.fromkeys(leaves):
+                        if not any(kk[:1] == b"\x15" and len(vv) >= 1 and S.tap_leaf_hash(vv[-1], vv[:-1]) == leaf
                                    for kk, vv in m.items()):
-                                cands.append(k[1:] + leaf)
-                            else:
-                                notes.append("input %d: leaf %s listed with no script" % (i, leaf.hex()))
+                            notes.append("input %d: leaf %s listed with no script" % (i, leaf.hex()))
+                        elif not key_path:
+                            cands.append(k[1:] + leaf)
             have = set(cands)
             for sk in (b"\x04", b"\x05"):
                 for op, d in self._pushes(m.get(sk)):
@@ -421,10 +437,20 @@ class Host:
         a.commit()
         return a.reveal()
 
+    def device_unsupported(self):
+        """The device was asked with no attempt open and said it does not implement the protocol.
+        If it has completed an attempt before, that is a failure, and the user is warned."""
+        dev = self.wallet.device_id
+        if not self.store.has_completed(dev):
+            return False
+        self.store.add_failure(dev)
+        self.ui.warn_no_longer_supported(dev)
+        return True
+
     def reset_failures(self):
         dev = self.wallet.device_id
-        text = "Clear %d recorded failure(s) for device %s. Past failures will no longer be counted." % (
-            self.store.failures(dev), dev)
+        text = ("Clear %d recorded failure(s) for device %s. The count starts again from zero, "
+                "but anything the device has already leaked stays leaked." % (self.store.failures(dev), dev))
         if self.ui.confirm_reset(text) is True:
             self.store.reset(dev)
             return True
@@ -576,6 +602,11 @@ class Attempt:
                         raise T.LinkCancelled("cancelled")
                     self._observe_r0(resp)
                     return handler(resp)
+                except T.DeviceUnsupported:
+                    self._event("DeviceUnsupported")
+                    if self.host.store.has_completed(self.host.wallet.device_id):
+                        self.host.ui.warn_no_longer_supported(self.host.wallet.device_id)
+                    self._end_failed("unsupported", "the device says it does not implement the protocol")
                 except T.DeviceError:
                     if phase == 2 and self._decline_not_counted():
                         # a confirmed-unrelated decline is not a failure event, and the user does not

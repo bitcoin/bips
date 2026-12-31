@@ -184,11 +184,21 @@ class Signer:
             raise SignerFail("step2_failed", str(e))
 
     @staticmethod
+    def _spent(p, tx, n):
+        """The output input n spends, if the PSBT gives it. A Taproot signature without ANYONECANPAY commits to all of them."""
+        try:
+            value, spk, _ = S.txout_of(p, n, tx)
+        except (S.SpendError, C.PsbtError):
+            return {"amount": None, "spent_script": None}
+        return {"amount": value, "spent_script": spk.hex()}
+
+    @staticmethod
     def _describe(p, pairs, fee, fee_ok, unverified):
         tx = C.core_tx(p)
         return {
             "version": tx.version, "locktime": tx.locktime,
-            "inputs": [{"txid": h[::-1].hex(), "vout": i, "sequence": q} for h, i, _, q in tx.ins],
+            "inputs": [dict(Signer._spent(p, tx, n), txid=h[::-1].hex(), vout=i, sequence=q)
+                       for n, (h, i, _, q) in enumerate(tx.ins)],
             "outputs": [{"value": v, "script": s.hex()} for v, s in tx.outs],
             "fee": fee if fee_ok else None, "fee_verified": fee_ok,
             "unverified_inputs": unverified,
@@ -198,6 +208,8 @@ class Signer:
                                "script": "taproot script path"}[pr.path],
                 "leaf_hash": pr.leaf.hex() if pr.leaf else None,
                 "leaf_script": pr.script.hex() if pr.leaf else None,
+                "script": pr.script.hex() if pr.script else None,      # what an ECDSA signature hash commits to as the script code
+                "spent_script": pr.spk.hex(),
                 "sighash": sighash_name(pr.sighash), "sighash_type": pr.sighash,
                 "amount": pr.value,
             } for _, pr in sorted(pairs.items())],

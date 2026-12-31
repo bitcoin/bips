@@ -23,6 +23,10 @@ class DeviceError(LinkError):
     """The device reported an error or refusal."""
 
 
+class DeviceUnsupported(DeviceError):
+    """The device reported that it does not implement the protocol."""
+
+
 class LinkCancelled(LinkError):
     """Cancelled on either side while a response was outstanding."""
 
