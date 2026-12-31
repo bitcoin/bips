@@ -212,6 +212,9 @@ The device object may contain any of these fields.
 | transports          | optional | array     | Media over which the device can be reached, in     |
 |                     |          |           | order of preference. See Device Transports.        |
 |---------------------|----------|-----------|----------------------------------------------------|
+| bip377_capabilities | optional | array     | BIP-0377 capabilities the device advertised, an    |
+|                     |          |           | array of integers ([7]). See Device Capabilities.  |
+|---------------------|----------|-----------|----------------------------------------------------|
 | registered          | optional | bool      | Whether the descriptor has been registered on the  |
 |                     |          |           | device.                                            |
 |---------------------|----------|-----------|----------------------------------------------------|
@@ -243,6 +246,19 @@ The `transports` array may contain any of the following values.
 
 Entries are ordered by preference, most preferred first. An importer MUST ignore a
 value it does not know rather than reject the whole array.
+
+### Device Capabilities
+
+The `bip377_capabilities` field is an array of unsigned 32-bit integers, encoded as JSON
+numbers, as last reported by the device. The first entry is the BIP-0377 `CAPABILITIES`
+bitfield, bit 0 being the least significant bit, e.g. `[7]` for a device that takes
+BIP-0380 descriptors, BIP-0388 wallet policies and SegWit v0 miniscript. The array MUST
+NOT be empty: an exporter that does not know the capabilities omits the field.
+
+Later entries are reserved. BIP-0377 bit 31 signals capabilities beyond `CAPABILITIES`,
+and BIP-0377 does not yet fix how they are encoded; if a later version adds them as
+further 32-bit bitfields, the array records them under this same field. An importer MUST
+ignore additional entries or bits it does not know rather than reject the field.
 
 ### Device Firmware Version
 
