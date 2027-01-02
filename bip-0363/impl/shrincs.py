@@ -1698,7 +1698,7 @@ def shrincs_keygen(
   and the stateful tree `sf_structure`.
 
   - Inputs:
-    - `seed`: a 48-byte random seed. Must be sampled from a CSRNG.
+    - `seed`: a 48-byte cryptographically random seed.[^seed]
     - `sf_structure`: a 2-byte FXMSS structure, with a shape byte followed by a depth byte.
       See [Tree Shapes](#tree-shapes) for the supported shapes and depths.
   - Output:

@@ -3070,7 +3070,7 @@ The SHRINCS key generation function. Computes the secret and public keys from a 
 and the stateful tree `sf_structure`.
 
 - Inputs:
-  - `seed`: a 48-byte random seed. Must be sampled from a CSRNG.
+  - `seed`: a 48-byte cryptographically random seed.[^seed]
   - `sf_structure`: a 2-byte FXMSS structure, with a shape byte followed by a depth byte.
     See [Tree Shapes](#tree-shapes) for the supported shapes and depths.
 - Output:
@@ -3511,3 +3511,4 @@ This document is licensed under either the CC0-1.0 or MIT license, at your optio
 [^sphincs-faults]: "Practical Fault Injection Attacks on SPHINCS", https://eprint.iacr.org/2018/674
 [^buff]: "BUFFing signature schemes beyond unforgeability and the case of post-quantum signatures", https://eprint.iacr.org/2020/1525
 [^fxmss_index_32]: The FXMSS leaf index is a 32-bit unsigned integer, but is encoded as 8 bytes (big-endian) so that when concatenated with the leading leaf height byte, it matches the leading 9 bytes of the encoded ADRS that is supplied to the other hash functions.
+[^seed]: The seed can be sampled from a CSRNG, or derived from secret key material with a KDF or PRF. A derived seed must be computationally indistinguishable from a random one to anyone without that key material.
