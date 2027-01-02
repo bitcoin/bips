@@ -189,7 +189,7 @@ The [work-in-progress security analysis](https://github.com/SHRINCS/Security-Ana
 This specification claims no other security property for SHRINCS signatures, such as strong unforgeability (SUF-CMA) or the beyond-unforgeability features (BUFF)[^buff].
 In particular, message binding is weak in SHRINCS: a signer can produce a signature that is valid for two different messages with about 2<sup>70</sup> SHA-256 compressions.
 
-Signers and verifiers of SHRINCS **MUST NOT depend on unproven security properties.**
+Signers and verifiers of SHRINCS **MUST NOT depend on [unproven security properties](#unproven-properties).**
 
 
 ## Rationale
