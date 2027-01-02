@@ -8,7 +8,7 @@ Many of the principles and techniques we use here extend to other use-cases wher
 ## Problems
 
 As a reminder, SHRINCS has a stateful signing component which uses FXMSS.
-Each SHRINCS key must track an accompanying *state counter* that is the number of signatures previously issued by that key.
+Each SHRINCS key MUST track an accompanying *state counter* that is the number of stateful signing attempts made by that key.
 The counter or a record of exhaustion is stored in a persistent, durable, rollback-resistant and tamper-proof storage medium.
 The cryptographic interface of SHRINCS signer detailed in [the reference implementation](../impl/shrincs.py) does not provide any concrete state storage or management solution.
 This complexity is instead offloaded to the caller, which in the case of Bitcoin, would be wallet and SDK developers.
@@ -26,25 +26,35 @@ This section contains basic tips for securing wallet software against SHRINCS st
 
 ### Robust Storage
 
-If using a single-storage site, wallets must store state counters only on durable, rollback-resistant storage media, such as secure elements, [TPMs](https://ebrary.net/24775/computer_science/counter_index), or on dedicated signing devices.
+If using a single-storage site, wallets MUST store state counters only on durable, rollback-resistant storage media, or on dedicated signing devices.
 
-Notably, wallets must *not* store state only on standard filesystems, SQL databases, volatile storage (RAM), USB drives, cloud servers, IPFS, Nostr, or on the blockchain itself.
-These media are all unsuitable as primary state storage media for one reason or another.
+A robust state storage medium MUST:
 
-It is possible to combine multiple unsafe state storage media into a cohesive redundant system (see [Redundancy](#redundancy)), but having at least one robust state storage medium is safest, even if that medium only stores a commitment and not the full state itself (see [Offloading](#offloading)).
+- Be resistant to rollback, i.e. state counters MUST NOT decrement.
+- Be write-accessible only to the SHRINCS signer.
+
+A robust state storage medium MUST NOT:
+
+- Permit concurrent state counter updates for the same SHRINCS key.
+- Encourage backup and restore of state counters.
+- Conflate the state counters of different SHRINCS keys.
+
+It is possible to combine multiple unsafe state storage media into a cohesive redundant system (see [Redundancy](#redundancy)).
+As a cohesive system, the redundant media system MUST be robust.
+Signers SHOULD have at least one robust state storage medium in the system, even if that medium only stores a commitment and not the full state itself (see [Offloading](#offloading)).
 
 ### Store-then-Sign
 
-Wallets must update state and ensure the change is committed into durable storage *before* invoking SHRINCS' cryptographic signing code.
+Wallets MUST update state and ensure the change is committed into durable storage *before* invoking SHRINCS' cryptographic signing code.
 
 If the signer creates the signature *before* committing the state update, even if the signer doesn't release the signature outright the signature could still be leaked locally through side-channels or shared memory access.
 
 On the other hand, if the state update is committed before the secret key is used, this makes state reuse far less likely even if side channels are considered.
 
 Of course, fault injection attacks on the state storage medium must still be mitigated.
-The signer must never create a signature until it is confident the state storage cannot be rolled back.
+The signer MUST NOT create a signature until it is confident the state storage cannot be rolled back.
 
-If using multiple storage media (see [Redundancy](#redundancy)) then the wallet must commit the state update to all configured storage media before creating the signature.
+If using multiple storage media (see [Redundancy](#redundancy)) then the wallet MUST commit the state update to all configured storage media before creating the signature.
 
 ### Offloading
 
@@ -69,7 +79,7 @@ A simple way to think of this is as a Merkle tree where the leaves are counters.
 ```
 
 When signing, the hardware wallet expects the host to provide the correct counter for the chosen signing key, along with an opening proof to show the state is valid and corresponds to the commitment stored on the hardware wallet.
-The hardware wallet must then update its commitment in non-volatile storage with the next counter or the record of exhaustion *before* creating the signature (see [Store-then-Sign](#store-then-sign)).
+The hardware wallet MUST update its commitment in non-volatile storage with the next counter or the record of exhaustion *before* creating the signature (see [Store-then-Sign](#store-then-sign)).
 
 Let's say we sign with the third key and use state `5`.
 The host provides the counter and its Merkle proof to the hardware wallet.
@@ -154,14 +164,14 @@ The hardware wallet can either recompute `Z[0]` and `Z[1]` on the fly with two h
 The best state storage medium is not one, but a combination of multiple storage media providing redundancy.
 
 Replicating state in $n$ different storage sites will protect a wallet in the event that up to $n - 1$ state storage sites are compromised or rolled back.
-If the signer finds her state storage media disagree on the counter for a given key, the signer cannot tell which is faulty and so she must use the highest of the $n$ counters, or else use the stateless signing path to be very safe.
+If the signer finds her state storage media disagree on the counter for a given key, the signer cannot tell which is faulty and so she MUST use the highest of the $n$ counters, or else use the stateless signing path to be very safe.
 An authenticated record of exhaustion takes precedence over every counter.
-At least one of these media should be durable and rollback-resistant (e.g. a TPM).
+At least one of these media MUST be durable and rollback-resistant (e.g. a TPM).
 
 [Offloading](#offloading) is an example of a simple double redundancy setup, where one medium (the hardware wallet) stores only a commitment while the host computer stores a redundant copy of the full state.
 If the two media disagree on the current state (e.g. if the hardware wallet is lost), then the stateful path is not usable anymore.
 
-Note that when signing, the wallet must successfully commit the updated state into *all* storage media before creating the signature (see [Store-then-Sign](#store-then-sign)).
+Note that when signing, the wallet MUST successfully commit the updated state into *all* storage media before creating the signature (see [Store-then-Sign](#store-then-sign)).
 
 #### Remote Media
 
@@ -171,7 +181,7 @@ When replicating state to storage media outside the signer's direct control (e.g
   This would admit a denial of service attack where the attacker can force the signer to use the larger and more expensive stateless component, or in the case of UXMSS, force the signer to create a larger-than-expected stateful signature.
 - Adversaries with read control over the media can see your current state counters, leaking information about the signer's internal operations.
 
-To mitigate these risks, the signer should use an authenticated encryption scheme[^authenc] to hide, sign, and authenticate the state uploaded to such a medium.
+To mitigate these risks, the signer SHOULD use an authenticated encryption scheme[^authenc] to hide, sign, and authenticate the state uploaded to such a medium.
 When a signer uses a remote storage medium for multiple state counters, the state counters for all keys SHOULD be either:
 
 - signed/encrypted separately, by unique (per keypair) symmetric keys, OR
@@ -205,4 +215,4 @@ More elegant compression algorithms can be optimized specifically to compress UX
 ## Footnotes
 
 [^authenc]: If hiding is not a required property, a symmetric signature (e.g. HMAC) suffices to authenticate the state.
-[^why_254]: A UXMSS-254 key has a signature budget of 255. A 1-byte state counter can hold 256 possible values, with one state per signature, and a final state to record exhaustion. A UXMSS-255 tree would offer a 256th signature, but its exhausted state could no longer be represented in 8 bits.
+[^why_254]: A UXMSS-254 key has a signature budget of 255. A 1-byte state counter can hold 256 possible values, with one state per signing attempt, and a final state to record exhaustion. A UXMSS-255 tree would offer a 256th signature, but its exhausted state could no longer be represented in 8 bits.

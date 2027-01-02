@@ -179,9 +179,9 @@ SF_WOTS_C_GRIND = 22
 #  exact: nothing wraps, saturates, or is truncated. The annotations state where
 #  a value lies, not how it is stored.
 #
-#  Entry assertions state additional input preconditions. Callers must satisfy
+#  Entry assertions state additional input preconditions. Callers MUST satisfy
 #  them, together with the input annotations, before invoking the function. A
-#  range stated for an output is a postcondition, and callers may rely on it.
+#  range stated for an output is a postcondition, and callers MAY rely on it.
 #  No entry assertion fails when the inputs of shrincs_keygen, shrincs_sign and
 #  shrincs_verify meet their annotations.
 
@@ -1606,7 +1606,7 @@ def slh_dsa_sign(
   """
   The SLH-DSA signing function. Signs `message` with `sk_seed`, prepending the context `ctx`;
   uses `pk_seed` as the public seed, derives the randomizer from `sk_prf`/`opt_rand`, and binds the
-  signature to `sl_root`. Verifiers must use `slh_dsa_verify` with the same `ctx`.
+  signature to `sl_root`. Verifiers MUST use `slh_dsa_verify` with the same `ctx`.
 
   When `opt_rand` is `None`, the algorithm uses `pk_seed` in its place, resulting in the
   _deterministic variant_ of SLH-DSA.
@@ -1654,7 +1654,7 @@ def slh_dsa_verify(
 ) -> bool:
   """
   The SLH-DSA verification function. Recovers the root-tree root from a `signature` on `message`
-  (with context `ctx`) and checks it against `sl_root`. Signatures must be produced via
+  (with context `ctx`) and checks it against `sl_root`. Signatures MUST be produced via
   `slh_dsa_sign` with the same `ctx`.
 
   - Inputs:
@@ -1709,10 +1709,10 @@ def shrincs_keygen(
   FXMSS tree depth above `BXMSS_MAX_DEPTH`, or a depth of zero (balanced or unbalanced).
 
   > [!WARNING]
-  > The `sf_structure` argument, consisting of a shape byte followed by a depth byte `d`, must come
+  > The `sf_structure` argument, consisting of a shape byte followed by a depth byte `d`, MUST come
   > from a trusted source or else be validated. If an adversary can control it, they may cause
   > key-generation to fail, or hang consuming compute resources. Computing the root of a balanced tree
-  > of depth `d` requires `2**d` WOTS+C public-key generations, so implementations should reject a
+  > of depth `d` requires `2**d` WOTS+C public-key generations, so implementations SHOULD reject a
   > depth they cannot afford to compute.
   """
   tree_shape, tree_depth = sf_structure
@@ -1755,8 +1755,8 @@ def shrincs_sf_leaf_select(
 
   - Inputs:
     - `sf_structure`: a valid 2-byte FXMSS structure, with a supported shape and depth.
-    - `state_ctr`: a 64-bit unsigned integer, the number of stateful signatures the keypair has
-      previously issued, or `None`.
+    - `state_ctr`: a 64-bit unsigned integer, the number of stateful signing attempts made by the
+      keypair, or `None`.
   - Outputs:
     - a 32-bit unsigned integer, the left-to-right index of the next WOTS+C leaf in the FXMSS tree.
     - an 8-bit unsigned integer, equal to `FXMSS_HEIGHT` minus the depth of the next WOTS+C leaf.
@@ -1803,15 +1803,15 @@ def shrincs_sign(
   The SHRINCS signing function. Signs `message` and `ctx` with the serialized secret key
   `shrincs_seckey` on the stateful FXMSS path when `state_ctr` selects a usable leaf, or on the
   stateless SLH-DSA path otherwise.
-  Verifiers must use `shrincs_verify` with the same `ctx`.
+  Verifiers MUST use `shrincs_verify` with the same `ctx`.
 
   - Inputs:
     - `message`: a message of at most `2**61 - 384` bytes.
     - `ctx`: a candidate context. Any length over 255 bytes is not a valid context, and returns
       `Err(ContextTooLong())`.
     - `shrincs_seckey`: an 82-byte SHRINCS secret key.
-    - `state_ctr`: a 64-bit unsigned integer, the number of stateful signatures the keypair has
-      previously issued, or `None` to sign statelessly.
+    - `state_ctr`: a 64-bit unsigned integer, the number of stateful signing attempts made by the
+      keypair, or `None` to sign statelessly.
     - `opt_rand`: 16 bytes of additional randomness, or `None` for deterministic SLH-DSA signing.
       The stateful path ignores this argument.
   - Output:
@@ -1823,16 +1823,16 @@ def shrincs_sign(
 
   > [!WARNING]
   > The two-byte FXMSS tree structure encoded in `shrincs_seckey`, consisting of a shape byte followed
-  > by a depth byte `d`, must come from a trusted source or else be validated. If an adversary can
+  > by a depth byte `d`, MUST come from a trusted source or else be validated. If an adversary can
   > control it, they may cause signing to fail, or hang consuming compute resources. Computing the
   > authentication path for a balanced tree of depth `d` from scratch requires `(2**d) - 1` WOTS+C
-  > public-key generations, so implementations should reject a depth they cannot afford to compute.
+  > public-key generations, so implementations SHOULD reject a depth they cannot afford to compute.
 
   > [!CAUTION]
   > Using the same key to sign different `(message, ctx)` pairs with the same `state_ctr` is
-  > a security vulnerability. The caller must follow [On Managing State](#on-managing-state).
+  > a security vulnerability. The caller MUST follow [On Managing State](#on-managing-state).
   > If incrementing the last usable counter would exceed the signer's supported counter range,
-  > the caller must durably record exhaustion before signing with that counter and pass `None`
+  > the caller MUST durably record exhaustion before signing with that counter and pass `None`
   > on subsequent calls.
   """
   if len(ctx) > 255:
