@@ -110,7 +110,7 @@ This only requires $\log_2(n)$ compute time on the device for storing $n$ SHRINC
 Naively it requires $\log_2(n)$ space as well, but that can be improved via streaming: The host sends the merkle path in discrete chunks, while the device opens the commitment and computes the next updated root in parallel.
 
 <details>
-  <summary><h3>Example</h3></summary>
+  <summary><b>Example</b></summary>
 
 From the device's POV:
 
