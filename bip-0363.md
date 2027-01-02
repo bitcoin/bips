@@ -419,7 +419,6 @@ To remedy this, hardware wallets can implement a software-level trade-off in SLH
 
 Since these hardware wallets typically have very weak processing power and require human interaction to produce a set of signatures, a signature budget of 2<sup>40</sup> is already overkill in this context, and so can safely be reduced while preserving the stateless property of SLH-DSA (assuming the key is not exported to a higher-power signing device).
 
-Implementations using hypertree pruning MUST reproduce the same pruning strategy when regenerating a key.
 
 
 ## Specification
@@ -1260,8 +1259,6 @@ This accounts for two intentional differences from `H_msg_sl`:
 
 - The only difference between `T_sf`, `T_sl`, `T_k`, `F`, and `H` is the byte-length of the third input parameter.
   They are defined as different hash functions for security.
-- `PRF_msg_sl` MAY be replaced with an XOF such as MGF1-SHA-256 or SHAKE256, from which the caller can sample multiple randomizers for the purposes of grinding to implement hypertree pruning[^pruning] more efficiently.
-  For security, the XOF itself MUST provide the required security guarantees of a PRF, and the XOF MUST absorb at least the same inputs as `PRF_msg_sl`.
 - `F(...)` is the most performance-critical hash function to optimize, as it dominates the runtime of signing, keygen, and verification.
 - The padded `pk_seed` should be absorbed into a SHA-256 midstate which is cached and reused.
   **This doubles performance.**
