@@ -2935,10 +2935,10 @@ def slh_dsa_verify(
     pk_seed: Bytes[16],
     sl_root: Bytes[16],
 ) -> bool:
-  contextualized_msg = to_bytes(0, 1) + to_bytes(len(ctx), 1) + ctx + message
-
   if len(signature) != SPHX_SIGNATURE_SIZE:
     return False
+
+  contextualized_msg = to_bytes(0, 1) + to_bytes(len(ctx), 1) + ctx + message
 
   R = signature[0:16]
   fors_signature = signature[16 : 16 + FORS_SIGNATURE_SIZE]

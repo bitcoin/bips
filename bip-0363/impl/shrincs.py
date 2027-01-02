@@ -381,7 +381,7 @@ def sha256(message: Bytes[:2**61 - 1]) -> Bytes[32]:
   - Output:
     - a 32-byte hash.
   """
-  return hashlib.sha256(bytes(message)).digest()
+  return hashlib.sha256(message).digest()
 
 def hmac_sha256(key: Bytes[:64], message: Bytes[:2**61 - 1 - 64]) -> Bytes[32]:
   """
@@ -1668,10 +1668,10 @@ def slh_dsa_verify(
 
   Corresponds to SLH-DSA Algorithm 24[^slhdsa].
   """
-  contextualized_msg = to_bytes(0, 1) + to_bytes(len(ctx), 1) + ctx + message
-
   if len(signature) != SPHX_SIGNATURE_SIZE:
     return False
+
+  contextualized_msg = to_bytes(0, 1) + to_bytes(len(ctx), 1) + ctx + message
 
   R = signature[0:16]
   fors_signature = signature[16 : 16 + FORS_SIGNATURE_SIZE]
