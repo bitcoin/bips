@@ -71,24 +71,27 @@ A simple way to think of this is as a Merkle tree where the leaves are counters.
 When signing, the hardware wallet expects the host to provide the correct counter for the chosen signing key, along with an opening proof to show the state is valid and corresponds to the commitment stored on the hardware wallet.
 The hardware wallet must then update its commitment in non-volatile storage with the next counter or the record of exhaustion *before* creating the signature (see [Store-then-Sign](#store-then-sign)).
 
-Let's say we sign with the third key and use state 5. The host provides the following values to the hardware wallet:
+Let's say we sign with the third key and use state `5`.
+The host provides the counter and its Merkle proof to the hardware wallet.
+The hardware wallet must check the proof at the position of the signing key, or the host could prove the counter of a different key.
+The proof contains the right sibling counter `1` and the left subtree hash `y = H(1, 3)`, computed by the host:
 
 ```
       o
     /   \
    /     \
-  o       o
+  y       o
          / \
         5   1
 ```
 
-The hardware wallet can then increment the state counter 5 up to 6, and recalculate a new root using only the proof provided by the host - without being given all the other unchanged state counters.
+The hardware wallet can increment the state counter from `5` to `6` and recompute the root using only the counter and its merkle proof - The rest of the state counters in the tree are not needed.
 
 ```
       o
     /   \
    /     \
-  o       o
+  y       o
          / \
         6   1
 ```
@@ -101,10 +104,10 @@ Naively it requires $\log_2(n)$ space as well, but that can be improved via stre
 
 From the device's POV:
 
-- Given the leaf values `5` and `1`, compute two hashes: `x = H(5, 1)` and `x' = H(5+1, 1)`.
-- Given the merkle node `y = H(1, 3)` update `x = H(y, x)` and `x' = H(y, x')`.
-  - Repeat some number of times.
-- Check if `x` matches the commitment stored on the device, and if so update it to `x'`, then sign with the state counter 5.
+- Given the leaf values `5` and `1`, compute `x = H(5, 1)` and `x' = H(6, 1)`.
+- When the next sibling arrives (here, the left subtree hash `y = H(1, 3)`), update `x = H(y, x)` and `x' = H(y, x')`.
+  - Repeat for each remaining level. Only `x` and `x'` need to be kept between levels.
+- Check that `x` matches the stored commitment. If it does, store `x'` as the new commitment before signing with state counter `5`.
 
 This approach requires more round trips between the host and device, but needs very little working memory.
 </details>
