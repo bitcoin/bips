@@ -148,6 +148,9 @@ SPHX_DIGEST_PREFIX_SIZE       = (
 SPHX_SIGNATURE_SIZE           = 16 + FORS_SIGNATURE_SIZE + HYPERTREE_SIGNATURE_SIZE
 SHRINCS_SL_SIGNATURE_SIZE     = 1 + SPHX_SIGNATURE_SIZE
 
+# The stateless digest fields must fit in the 32-byte H_msg_sl output.
+assert SPHX_DIGEST_PREFIX_SIZE <= 32
+
 # We shouldn't allow stateful signatures to exceed the size of stateless signatures.
 assert SHRINCS_SF_SIGNATURE_SIZE_MAX < SHRINCS_SL_SIGNATURE_SIZE
 
